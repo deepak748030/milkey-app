@@ -966,9 +966,11 @@ export default function SellingScreen() {
     const handlePrintSellingPaymentSlip = async (p: MemberPayment, _skipPrinterCheck = false) => {
         if (isPrinterConnected) {
             try {
-                await printText(buildSellingPaymentSlipPayload(p, topPrintSettings));
+                const printed = await printText(buildSellingPaymentSlipPayload(p, topPrintSettings));
+                if (!printed) showAlert('Print failed', 'Check the Bluetooth printer connection and try again.');
             } catch (e) {
                 console.error('Direct print error:', e);
+                showAlert('Print failed', 'Check the Bluetooth printer connection and try again.');
             }
             return;
         }
@@ -1123,17 +1125,18 @@ export default function SellingScreen() {
         payload += fmtLine();
         groupedEntries.forEach((item) => {
             payload += fmtLeft(`${formatDate(item.date)} ${item.memberName}`);
-            payload += twoCol(`${tEnt.morningShort}/${tEnt.eveningShort}: ${item.morningQty || '-'} + ${item.eveningQty || '-'} L`, `Rs ${item.totalAmount.toFixed(0)}`);
+            payload += twoCol(`${tEnt.morningShort}/${tEnt.eveningShort}: ${item.morningQty || '-'} + ${item.eveningQty || '-'} L`, `Rs ${item.totalAmount.toFixed(2)}`);
         });
         payload += fmtLine();
         payload += twoCol(`${tEnt.totalDays}:`, String(groupedEntries.length));
         payload += twoCol(`${tEnt.totalEntries}:`, String(totalEntries));
         payload += twoCol(`${tEnt.totalQty}:`, `${totalQty.toFixed(2)} L`);
-        payload += twoCol(`${tEnt.totalAmount}:`, `Rs ${totalAmt.toFixed(0)}`, { bold: true });
+        payload += twoCol(`${tEnt.totalAmount}:`, `Rs ${totalAmt.toFixed(2)}`, { bold: true });
         payload += brandedFooter(topPrintSettings?.extraInfo?.trim());
 
         try {
-            await printText(payload);
+            const printed = await printText(payload);
+            if (!printed) showAlert('Print failed', 'Check the Bluetooth printer connection and try again.');
         } catch (error) {
             showAlert('Error', 'Failed to print');
         }
@@ -1252,17 +1255,18 @@ export default function SellingScreen() {
         payload += fmtLine();
         reportRows.forEach((item) => {
             payload += fmtLeft(`${formatDateDDMMYYYY(item.date)} ${item.memberName}`);
-            payload += twoCol(`${tRep.morningShort}/${tRep.eveningShort}: ${item.morningQty || '-'} + ${item.eveningQty || '-'} L`, `Rs ${item.totalAmount.toFixed(0)}`);
+            payload += twoCol(`${tRep.morningShort}/${tRep.eveningShort}: ${item.morningQty || '-'} + ${item.eveningQty || '-'} L`, `Rs ${item.totalAmount.toFixed(2)}`);
         });
         payload += fmtLine();
         payload += twoCol(`${tRep.totalDays}:`, String(reportRows.length));
         payload += twoCol(`${tRep.totalEntries}:`, String(totalEntries));
         payload += twoCol(`${tRep.totalQty}:`, `${totalQty.toFixed(2)} L`);
-        payload += twoCol(`${tRep.totalAmount}:`, `Rs ${totalAmt.toFixed(0)}`, { bold: true });
+        payload += twoCol(`${tRep.totalAmount}:`, `Rs ${totalAmt.toFixed(2)}`, { bold: true });
         payload += brandedFooter(topPrintSettings?.extraInfo?.trim());
 
         try {
-            await printText(payload);
+            const printed = await printText(payload);
+            if (!printed) showAlert('Print failed', 'Check the Bluetooth printer connection and try again.');
         } catch (error) {
             showAlert('Error', 'Failed to print');
         }
@@ -1396,7 +1400,8 @@ export default function SellingScreen() {
         payload += brandedFooter(topPrintSettings?.extraInfo?.trim());
 
         try {
-            await printText(payload);
+            const printed = await printText(payload);
+            if (!printed) showAlert('Print failed', 'Check the Bluetooth printer connection and try again.');
         } catch (error) {
             showAlert('Error', 'Failed to print');
         }
@@ -1619,14 +1624,14 @@ export default function SellingScreen() {
             payload += twoCol(`${tMS.till}:`, periodEnd);
             payload += fmtLeft(`${tMS.member}: ${selectedPaymentMember.name}`);
             payload += fmtLine();
-            payload += twoCol(`${tMS.lastBalance}:`, `Rs ${prevBal.toFixed(0)}`);
+            payload += twoCol(`${tMS.lastBalance}:`, `Rs ${prevBal.toFixed(2)}`);
             payload += twoCol(`${tMS.milkQuantity}:`, `${totalLiters.toFixed(1)} L`);
-            payload += twoCol(`${tMS.milkAmount}:`, `Rs ${milkAmt.toFixed(0)}`);
-            payload += twoCol(`${tMS.sellingAdvance}:`, `+Rs ${advanceAmount.toFixed(0)}`);
-            payload += twoCol(`${tMS.totalPayable}:`, `Rs ${payable.toFixed(0)}`);
-            payload += twoCol(`${tMS.paidAmount}:`, `Rs ${paidAmt.toFixed(0)}`);
+            payload += twoCol(`${tMS.milkAmount}:`, `Rs ${milkAmt.toFixed(2)}`);
+            payload += twoCol(`${tMS.sellingAdvance}:`, `+Rs ${advanceAmount.toFixed(2)}`);
+            payload += twoCol(`${tMS.totalPayable}:`, `Rs ${payable.toFixed(2)}`);
+            payload += twoCol(`${tMS.paidAmount}:`, `Rs ${paidAmt.toFixed(2)}`);
             payload += fmtLine();
-            payload += twoCol(`${tMS.closingBal}:`, `${closing < 0 ? '-' : ''}Rs ${Math.abs(closing).toFixed(0)}`, { bold: true });
+            payload += twoCol(`${tMS.closingBal}:`, `${closing < 0 ? '-' : ''}Rs ${Math.abs(closing).toFixed(2)}`, { bold: true });
             payload += brandedFooter(ps?.extraInfo?.trim());
             await printText(payload);
         } catch (e) {
@@ -1694,7 +1699,8 @@ export default function SellingScreen() {
             return;
         }
         try {
-            await printText(buildMembersListPayload(members, topPrintSettings));
+            const printed = await printText(buildMembersListPayload(members, topPrintSettings));
+            if (!printed) showAlert('Print failed', 'Check the Bluetooth printer connection and try again.');
         } catch (e) {
             if (Platform.OS === 'android') ToastAndroid.show('Print failed', ToastAndroid.SHORT);
         }

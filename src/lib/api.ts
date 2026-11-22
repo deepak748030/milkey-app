@@ -1201,6 +1201,7 @@ export interface AdminMilkCollection {
     snf: number
     rate: number
     amount: number
+    bonusAmount?: number
     isPaid: boolean
     notes?: string
     createdAt: string
@@ -1374,6 +1375,8 @@ export interface MemberPayment {
     periodStart: string | null
     periodEnd: string | null
     totalSellAmount: number
+    advanceApplied?: number | null
+    advanceEffect?: 'add' | 'subtract' | null
     totalQuantity: number
     milkRate: number
     netPayable: number
@@ -1386,6 +1389,9 @@ export interface MemberPayment {
 export interface BalanceReportItem {
     _id: string
     name: string
+    owner?: { _id: string; name: string } | string | null
+    createdAt?: string
+    tillDate?: string | null
     mobile: string
     ratePerLiter: number
     currentBalance: number
@@ -1618,7 +1624,8 @@ export interface RegisterAdvance {
     date: string
     note: string
     status: 'pending' | 'settled' | 'partial'
-    settledAmount: number
+    settledAmount?: number
+    isDeleted?: boolean
     createdAt: string
     updatedAt: string
 }

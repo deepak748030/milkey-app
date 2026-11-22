@@ -1,14 +1,14 @@
 // File: src/pages/SellingReportPage.tsx
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { Users, IndianRupee } from 'lucide-react'
 import {
     getBalanceReport,
     getAdminUsersList,
-    BalanceReportItem,
-    BalanceReportSummary
+    BalanceReportItem
 } from '../lib/api'
 import { TableSkeleton } from '../components/TableSkeleton'
 import { cn } from '../lib/utils'
+import { selectSellingReportRows, summarizeSellingReport } from '../lib/adminFinancial'
 
 interface UserOption {
     _id: string
@@ -41,11 +41,11 @@ function StatCard({ title, value, icon, className }: StatCardProps) {
 }
 
 export function SellingReportPage() {
-    const [data, setData] = useState<BalanceReportItem[]>([])
+    const [allData, setAllData] = useState<BalanceReportItem[]>([])
     const [users, setUsers] = useState<UserOption[]>([])
-    const [summary, setSummary] = useState<BalanceReportSummary | null>(null)
     const [loading, setLoading] = useState(true)
     const [userId, setUserId] = useState('')
+    const [error, setError] = useState('')
 
     // Load users for filter dropdown
     useEffect(() => {
@@ -55,22 +55,31 @@ export function SellingReportPage() {
     }, [])
 
     useEffect(() => {
+        let cancelled = false
         const fetchReport = async () => {
             try {
                 setLoading(true)
-                const res = await getBalanceReport({ userId: userId || undefined })
-                if (res.success) {
-                    setData(res.response.data || [])
-                    setSummary(res.response.summary || null)
-                }
+                setError('')
+                // Fetch the all-owner aggregate, then scope its rows locally.
+                const res = await getBalanceReport()
+                if (cancelled) return
+                if (!res.success) throw new Error(res.message || 'Failed to load selling report')
+                setAllData(res.response.data || [])
             } catch (err) {
+                if (cancelled) return
                 console.error('Failed to fetch balance report:', err)
+                setAllData([])
+                setError('Could not load the selling report. Please try again.')
             } finally {
-                setLoading(false)
+                if (!cancelled) setLoading(false)
             }
         }
-        fetchReport()
-    }, [userId])
+        void fetchReport()
+        return () => { cancelled = true }
+    }, [])
+
+    const data = useMemo(() => selectSellingReportRows(allData, userId), [allData, userId])
+    const summary = useMemo(() => summarizeSellingReport(data), [data])
 
     // Format balance with proper sign
     const formatBalance = (val: number) => {
@@ -133,8 +142,9 @@ export function SellingReportPage() {
                 </div>
             </div>
 
-            {/* Summary Cards - 3 cards matching app */}
-            {summary && (
+            {error && <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">{error}</div>}
+            {/* Summary Cards */}
+            {!error && !loading && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                     <StatCard
                         title="Total Members"
@@ -152,7 +162,7 @@ export function SellingReportPage() {
             {/* Table */}
             {loading ? (
                 <TableSkeleton rows={10} columns={5} />
-            ) : data.length === 0 ? (
+            ) : error ? null : data.length === 0 ? (
                 <div className="bg-card border border-border rounded-lg p-12 text-center">
                     <p className="text-muted-foreground">No data found</p>
                 </div>
@@ -164,6 +174,7 @@ export function SellingReportPage() {
                                 <tr>
                                     <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground w-16">Sr No.</th>
                                     <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Name</th>
+                                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Owner</th>
                                     <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Date Created</th>
                                     <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Till</th>
                                     <th className="px-4 py-3 text-right text-sm font-medium text-muted-foreground">User Balance</th>
@@ -178,11 +189,12 @@ export function SellingReportPage() {
                                         <td className="px-4 py-3">
                                             <span className="font-medium text-foreground">{item.name}</span>
                                         </td>
+                                        <td className="px-4 py-3 text-muted-foreground">{typeof item.owner === 'object' ? item.owner?.name || '—' : '—'}</td>
                                         <td className="px-4 py-3 text-muted-foreground">
-                                            {formatDate((item as any).createdAt)}
+                                            {formatDate(item.createdAt || null)}
                                         </td>
                                         <td className="px-4 py-3 text-muted-foreground">
-                                            {formatDate((item as any).tillDate)}
+                                            {formatDate(item.tillDate || null)}
                                         </td>
                                         <td className="px-4 py-3 text-right">
                                             <span className={cn('font-semibold', getBalanceColor(item.totalBalance))}>

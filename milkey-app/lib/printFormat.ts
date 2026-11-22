@@ -63,17 +63,28 @@ export function title(text: string, opts: { big?: boolean; bold?: boolean } = {}
     return `[C]${inner}` + NEW_LINE;
 }
 
-/** Centered header that keeps long dairy names on one row by avoiding big font. */
+/** Use the printer's normal native font for legible, consistent 58mm headers. */
 export function headerTitle(text: string, width: number = COLUMN_WIDTH_58): string {
-    const value = safe(text).trim();
+    const value = safe(text).trim().toUpperCase();
     if (!value) return '';
-    const upper = value.toUpperCase();
-    const useBig = upper.length <= Math.max(14, Math.floor(width * 0.55));
-    const useWide = !useBig && upper.length <= Math.max(18, Math.floor(width * 0.75));
-    let inner = `<b>${upper}</b>`;
-    if (useBig) inner = `<font size='big'>${inner}</font>`;
-    else if (useWide) inner = `<font size='wide'>${inner}</font>`;
-    return `[C]${inner}` + NEW_LINE;
+    return wrapText(value, width).map(part => `[C]<b>${part}</b>`).join(NEW_LINE) + NEW_LINE;
+}
+
+/** Wrap at words where possible, never discard a long name or number. */
+function wrapText(text: string, width: number): string[] {
+    const chars = Array.from(text.replace(/[\r\n]+/g, ' ').trim());
+    if (!chars.length) return [''];
+    const lines: string[] = [];
+    const limit = Math.max(1, width);
+    while (chars.length > limit) {
+        let split = -1;
+        for (let i = limit; i > 0; i--) if (chars[i] === ' ') { split = i; break; }
+        if (split <= 0) split = limit;
+        lines.push(chars.splice(0, split).join('').trimEnd());
+        while (chars[0] === ' ') chars.shift();
+    }
+    if (chars.length) lines.push(chars.join('').trimEnd());
+    return lines;
 }
 
 export interface ReceiptBrandingOptions {
@@ -99,6 +110,9 @@ export function brandedHeader(opts: ReceiptBrandingOptions = {}): string {
     if (opts.address) p += center(opts.address);
     if (opts.showMobileOnReceipt !== false && opts.mobileNumber) p += center('PH: ' + opts.mobileNumber);
     p += line(w, '.', opts.lineCommand || '');
+    // One blank line separates branding from the receipt body. Item rows
+    // themselves retain the printer's normal, consistent line pitch.
+    p += feed(1);
     return p;
 }
 
@@ -110,71 +124,91 @@ export function brandedHeader(opts: ReceiptBrandingOptions = {}): string {
  * (e.g. `resetLineSpacing()` to restore the default pitch for the footer).
  */
 export function brandedFooter(extraInfo?: string, width: number = COLUMN_WIDTH_58, lineCommand: string = ''): string {
-    let p = line(width, '.', lineCommand);
+    // Keep the closing note visually separate from the last body row.
+    let p = feed(1) + line(width, '.', lineCommand);
     const note = safe(extraInfo).trim() || 'Thank You !';
     p += center(note);
     p += feed(4);
     return p;
 }
 
-/** Centered normal-size line. */
+/** Centered normal-size line; long text continues without truncation. */
 export function center(text: string, opts: { bold?: boolean } = {}): string {
-    const inner = opts.bold ? `<b>${safe(text)}</b>` : safe(text);
-    return `[C]${inner}` + NEW_LINE;
+    const raw = safe(text);
+    const parts = Array.from(raw).length <= COLUMN_WIDTH_58 ? [raw] : wrapText(raw, COLUMN_WIDTH_58);
+    return parts.map(part => `[C]${opts.bold ? `<b>${part}</b>` : part}`).join(NEW_LINE) + NEW_LINE;
 }
 
-/** Left aligned line. */
+/** Left aligned line. Short fixed-column rows retain their exact spacing. */
 export function left(text: string, opts: { bold?: boolean } = {}): string {
-    const inner = opts.bold ? `<b>${safe(text)}</b>` : safe(text);
-    return `[L]${inner}` + NEW_LINE;
+    const raw = safe(text);
+    const parts = Array.from(raw).length <= COLUMN_WIDTH_58 ? [raw] : wrapText(raw, COLUMN_WIDTH_58);
+    return parts.map(part => `[L]${opts.bold ? `<b>${part}</b>` : part}`).join(NEW_LINE) + NEW_LINE;
 }
 
 /**
- * Two-column row: left-justified label + right-justified value.
- * The DantSu library auto-aligns when both [L] and [R] are present on one line.
+ * Two-column row with a safe 58mm fallback. Keep normal rows right-aligned;
+ * long labels/values move to separate complete rows rather than overlap or
+ * wrap unpredictably in the printer's firmware. Never truncate amounts.
  */
-export function twoCol(left: string, right: string, opts: { bold?: boolean } = {}): string {
-    const l = opts.bold ? `<b>${safe(left)}</b>` : safe(left);
-    const r = opts.bold ? `<b>${safe(right)}</b>` : safe(right);
-    return `[L]${l}[R]${r}` + NEW_LINE;
+export function twoCol(left: string, right: string, opts: { bold?: boolean; width?: number } = {}): string {
+    const width = opts.width ?? COLUMN_WIDTH_58;
+    const l = safe(left).replace(/[\r\n]+/g, ' ').trim();
+    const r = safe(right).replace(/[\r\n]+/g, ' ').trim();
+    const style = (value: string) => opts.bold ? `<b>${value}</b>` : value;
+    const leftLength = Array.from(l).length;
+    const rightLength = Array.from(r).length;
+    // DantSu reserves half of the line for the left column. A long right
+    // value cannot borrow its unused space and would wrap on real paper.
+    const rightFits = rightLength <= Math.floor(width / 2);
+    if (rightFits && leftLength + rightLength + 1 <= width) {
+        return `[L]${style(l)}[R]${style(r)}` + NEW_LINE;
+    }
+    const labelLines = wrapText(l, width).map(part => `[L]${style(part)}`);
+    const valueLines = wrapText(r, width).map(part => `[R]${style(part)}`);
+    return [...labelLines, ...valueLines].join(NEW_LINE) + NEW_LINE;
 }
 
 /** Label + value row for names: uses the full line before wrapping continuation under the value. */
 export function labelValueWrap(label: string, value: string, width: number = COLUMN_WIDTH_58): string {
-    const prefix = `${safe(label).trim()} `;
-    const text = safe(value).trim() || '-';
-    const firstWidth = Math.max(1, width - prefix.length);
-    const nextPrefix = ' '.repeat(prefix.length);
-    const nextWidth = Math.max(1, width - nextPrefix.length);
-
-    const takeChunk = (remaining: string, max: number): [string, string] => {
-        if (remaining.length <= max) return [remaining, ''];
-        const hard = remaining.slice(0, max + 1);
-        const breakAt = hard.lastIndexOf(' ');
-        if (breakAt > 0 && breakAt <= max) {
-            return [remaining.slice(0, breakAt), remaining.slice(breakAt + 1).trimStart()];
-        }
-        return [remaining.slice(0, max), remaining.slice(max).trimStart()];
-    };
-
+    const safeLabel = safe(label).replace(/[\r\n]+/g, ' ').trim();
+    const text = safe(value).replace(/[\r\n]+/g, ' ').trim() || '-';
+    const prefix = `${safeLabel} `;
+    const prefixLength = Array.from(prefix).length;
+    // Very long labels need their own rows; indentation must never consume
+    // the whole paper width or split surrogate pairs in the value.
+    if (prefixLength >= width) {
+        return wrapText(safeLabel, width).map(part => `[L]${part}`).join(NEW_LINE) + NEW_LINE
+            + wrapText(text, width).map(part => `[L]${part}`).join(NEW_LINE) + NEW_LINE;
+    }
+    const chars = Array.from(text);
     const lines: string[] = [];
-    let rest = text;
-    const [first, afterFirst] = takeChunk(rest, firstWidth);
-    lines.push(`[L]${prefix}${first}`);
-    rest = afterFirst;
-    while (rest) {
-        const [chunk, after] = takeChunk(rest, nextWidth);
-        lines.push(`[L]${nextPrefix}${chunk}`);
-        rest = after;
+    let first = true;
+    while (chars.length) {
+        const lead = first ? prefix : ' '.repeat(prefixLength);
+        const available = Math.max(1, width - prefixLength);
+        let count = Math.min(available, chars.length);
+        if (chars.length > available) {
+            for (let i = available; i > 0; i--) {
+                if (chars[i] === ' ') { count = i; break; }
+            }
+        }
+        lines.push(`[L]${lead}${chars.splice(0, count).join('').trimEnd()}`);
+        while (chars[0] === ' ') chars.shift();
+        first = false;
     }
     return lines.join(NEW_LINE) + NEW_LINE;
 }
 
 /** Three-column row: left + center + right. */
 export function threeCol(c1: string, c2: string, c3: string, opts: { bold?: boolean } = {}): string {
-    const a = opts.bold ? `<b>${safe(c1)}</b>` : safe(c1);
-    const b = opts.bold ? `<b>${safe(c2)}</b>` : safe(c2);
-    const c = opts.bold ? `<b>${safe(c3)}</b>` : safe(c3);
+    const values = [safe(c1), safe(c2), safe(c3)];
+    // Each DantSu column receives approximately a third of the line.
+    // Hindi bitmap preprocessing only understands one or two aligned fields.
+    if (values.some(value => /[\u0900-\u097F]/.test(value) || Array.from(value).length > Math.floor(COLUMN_WIDTH_58 / 3))) {
+        return values.map(value => left(value, opts)).join('');
+    }
+    const [a, b, c] = values.map(value => opts.bold ? `<b>${value}</b>` : value);
     return `[L]${a}[C]${b}[R]${c}` + NEW_LINE;
 }
 

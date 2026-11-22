@@ -234,7 +234,7 @@ export function ActiveSubscriptionsPage() {
             {/* Header */}
             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                 <div>
-                    <h1 className="text-2xl font-bold text-foreground">Active Subscriptions</h1>
+                    <h1 className="text-2xl font-bold text-foreground">Active & Upcoming Subscriptions</h1>
                     <p className="text-muted-foreground">Manage user subscriptions and referral commissions</p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -264,7 +264,7 @@ export function ActiveSubscriptionsPage() {
                         </div>
                         <div>
                             <p className="text-sm text-muted-foreground">Active Users</p>
-                            <p className="text-2xl font-bold text-foreground">{stats.totalActiveUsers}</p>
+                            <p className="text-2xl font-bold text-foreground">{new Set(subscriptions.filter(s => s.user?._id && s.startDate && new Date(s.startDate).getTime() <= Date.now() && new Date(s.endDate).getTime() >= Date.now()).map(s => s.user._id)).size}</p>
                         </div>
                     </div>
                 </div>
@@ -274,7 +274,7 @@ export function ActiveSubscriptionsPage() {
                             <DollarSign className="w-5 h-5 text-green-500" />
                         </div>
                         <div>
-                            <p className="text-sm text-muted-foreground">Total Revenue</p>
+                            <p className="text-sm text-muted-foreground">Listed Subscription Revenue</p>
                             <p className="text-2xl font-bold text-foreground">₹{stats.totalRevenue.toLocaleString()}</p>
                         </div>
                     </div>
@@ -285,7 +285,7 @@ export function ActiveSubscriptionsPage() {
                             <Percent className="w-5 h-5 text-orange-500" />
                         </div>
                         <div>
-                            <p className="text-sm text-muted-foreground">Commission Paid</p>
+                            <p className="text-sm text-muted-foreground">Referral Earnings</p>
                             <p className="text-2xl font-bold text-foreground">₹{stats.totalCommissionPaid.toLocaleString()}</p>
                         </div>
                     </div>
@@ -352,7 +352,7 @@ export function ActiveSubscriptionsPage() {
                                     {paginatedSubscriptions.length === 0 ? (
                                         <tr>
                                             <td colSpan={6} className="text-center py-8 text-muted-foreground">
-                                                No active subscriptions found
+                                                No active or upcoming subscriptions found
                                             </td>
                                         </tr>
                                     ) : (
@@ -368,7 +368,8 @@ export function ActiveSubscriptionsPage() {
                                                         </div>
                                                     </td>
                                                     <td className="px-4 py-3">
-                                                        <span className="font-medium text-foreground">{sub.subscription?.name}</span>
+                                                        <span className="font-medium text-foreground">{sub.subscription?.name || 'Unknown plan'}</span>
+                                                        <p className="text-xs text-muted-foreground">{!sub.startDate || Number.isNaN(new Date(sub.startDate).getTime()) ? 'Start date unavailable' : new Date(sub.startDate).getTime() > Date.now() ? `Upcoming · starts ${formatDate(sub.startDate)}` : 'Active'}</p>
                                                     </td>
                                                     <td className="px-4 py-3">
                                                         <div className="flex flex-wrap gap-1">

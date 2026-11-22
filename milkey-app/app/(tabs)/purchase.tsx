@@ -21,7 +21,8 @@ import {
 } from '@/lib/milkeyApi';
 import * as ExpoPrint from 'expo-print';
 import { useBluetoothPrinter } from '@/hooks/useBluetoothPrinter';
-import { brandedFooter, brandedHeader, brandedHeaderHtml, brandedFooterHtml, center as fmtCenter, left as fmtLeft, twoCol, threeCol, line as fmtLine, doubleLine, feed, buildReceiptPayload, setLineSpacing, resetLineSpacing } from '@/lib/printFormat';
+import { brandedFooter, brandedHeader, brandedHeaderHtml, brandedFooterHtml, center as fmtCenter, left as fmtLeft, twoCol, threeCol, line as fmtLine, doubleLine, feed, buildReceiptPayload } from '@/lib/printFormat';
+import { thermalTableRow, thermalNumber } from '@/lib/thermalTable';
 import { getSlipLabels, getThermalSlipLabels } from '@/lib/printTranslations';
 import * as Sharing from 'expo-sharing';
 import { SuccessModal } from '@/components/SuccessModal';
@@ -677,32 +678,26 @@ export default function PurchaseScreen() {
         return brandedFooter(printSettings?.extraInfo?.trim(), undefined, lineCommand || '');
     }, [printSettings]);
 
-    // 1.5x line spacing (top-to-bottom gap) for the milk-slip body rows.
-    // ESC 3 n sets the line pitch in dots; 48 = 1.5x the printer's default
-    // 32-dot pitch. Applied via the header divider so English text rows AND
-    // Hindi bitmap rows both get the wider gap; the footer divider resets it.
-    const MILK_SLIP_LINE_SPACING_DOTS = 48;
-
     const buildMilkSlipPayload = useCallback((entry: MilkCollection) => {
         const t = getThermalSlipLabels();
         const dObj = new Date(entry.date);
         const dStr = `${String(dObj.getDate()).padStart(2, '0')}-${String(dObj.getMonth() + 1).padStart(2, '0')}-${String(dObj.getFullYear()).slice(-2)}`;
-        let payload = receiptHeader(undefined, setLineSpacing(MILK_SLIP_LINE_SPACING_DOTS));
-        payload += `[L]${t.code} : ${entry.farmerCode || '-'}\n`;
-        payload += `[L]${t.name} : ${entry.purchaseFarmer?.name || '-'}\n`;
-        payload += `[L]${t.date} : ${dStr}[R]${t.shift} : ${entry.shift === 'morning' ? t.morningShort : t.eveningShort}\n`;
-        payload += `[L]${t.fat} : ${(entry.fat || 0).toFixed(1)}[R]${t.snf} : ${((entry as any).snf || 0).toFixed(1)}\n`;
-        payload += `[L]${t.qty} : ${Number(entry.quantity).toFixed(2)}[R]${t.rate} : ${Number(entry.rate).toFixed(1)}\n`;
+        let payload = receiptHeader();
+        payload += fmtLeft(`${t.code} : ${entry.farmerCode || '-'}`);
+        payload += fmtLeft(`${t.name} : ${entry.purchaseFarmer?.name || '-'}`);
+        payload += twoCol(`${t.date} : ${dStr}`, `${t.shift} : ${entry.shift === 'morning' ? t.morningShort : t.eveningShort}`);
+        payload += twoCol(`${t.fat} : ${(entry.fat || 0).toFixed(1)}`, `${t.snf} : ${((entry as any).snf || 0).toFixed(1)}`);
+        payload += twoCol(`${t.qty} : ${Number(entry.quantity).toFixed(2)}`, `${t.rate} : ${Number(entry.rate).toFixed(1)}`);
         // Bonus lines only when this entry actually carries a bonus
         const entryBonus = Number((entry as any).bonusAmount) || 0;
         if (entryBonus > 0) {
             const eType = (entry as any).bonusType;
             const eRate = Number((entry as any).bonusRate) || 0;
             const rateLabel = eType === 'percent' ? `${eRate}%` : `${eRate}`;
-            payload += `[L]Bonus : ${rateLabel}[R]+${entryBonus.toFixed(2)}\n`;
+            payload += twoCol(`Bonus : ${rateLabel}`, `+${entryBonus.toFixed(2)}`);
         }
-        payload += `[L]${t.amount} : ${Number(entry.amount).toFixed(2)}\n`;
-        payload += receiptFooter(resetLineSpacing());
+        payload += twoCol(`${t.amount} :`, Number(entry.amount).toFixed(2));
+        payload += receiptFooter();
         return payload;
     }, [receiptHeader, receiptFooter]);
 
@@ -941,40 +936,33 @@ export default function PurchaseScreen() {
                 payload += fmtLeft(`${tFull.name} : ${farmerForHeader.name}`);
             }
         } else {
-            payload += `[L]${formatDateStr(`${entryDate.getFullYear()}-${String(entryDate.getMonth() + 1).padStart(2, '0')}-${String(entryDate.getDate()).padStart(2, '0')}`)}[C]${tFull.fullSummary}[R]${entryShift === 'morning' ? tFull.morningShort : tFull.eveningShort}\n`;
+            payload += threeCol(formatDateStr(`${entryDate.getFullYear()}-${String(entryDate.getMonth() + 1).padStart(2, '0')}-${String(entryDate.getDate()).padStart(2, '0')}`), tFull.fullSummary, entryShift === 'morning' ? tFull.morningShort : tFull.eveningShort);
         }
         payload += fmtLine();
 
-        // Single-row tabular layout for 58mm (32 chars).
-        // Report mode merges Date+Shift into one wider column (e.g. "26/04-M") and drops Time.
-        //   Report:    col1(7) sp qty(4) sp fat(3) sp snf(3) sp rate(4) sp amt(4) = 30
-        //   Purchase:  col1(4) sp col2(4) sp qty(4) sp fat(3) sp snf(3) sp rate(4) sp amt(4) = 32
-        const fit = (s: string, w: number, align: 'L' | 'R' | 'C' = 'L') => {
-            const v = String(s ?? '');
-            const t = v.length > w ? v.slice(0, w) : v;
-            if (align === 'R') return t.padStart(w, ' ');
-            if (align === 'C') {
-                const pad = w - t.length;
-                const left = Math.floor(pad / 2);
-                const right = pad - left;
-                return ' '.repeat(left) + t + ' '.repeat(right);
-            }
-            return t.padEnd(w, ' ');
-        };
-        // Bonus-aware row: when the entry has a bonus, a compact line is printed
-        // right after the row so the bonus is visible on the thermal slip.
+        // Fit fixed columns when possible; oversized values are printed in
+        // labelled detail rows rather than losing digits.
         const bonusLine = (bonusAmount: number, bonusTypeStr: string, bonusRateNum: number) => {
             if (!(bonusAmount > 0)) return '';
             const lbl = bonusTypeStr === 'percent' ? `${bonusRateNum}%` : `${bonusRateNum}/L`;
-            return `[L]<b>Bonus ${lbl} : +${bonusAmount.toFixed(2)}</b>\n`;
+            return twoCol(`Bonus ${lbl}:`, `+${bonusAmount.toFixed(2)}`, { bold: true });
         };
         const tableRowReport = (c1: string, qty: string, fat: string, snf: string, rate: string, amt: string, bold = false) => {
-            const row = `${fit(c1, 7, 'C')} ${fit(qty, 4, 'R')} ${fit(fat, 3, 'R')} ${fit(snf, 3, 'R')} ${fit(rate, 4, 'R')} ${fit(amt, 4, 'R')}`;
-            return `[L]${bold ? `<b>${row}</b>` : row}\n`;
+            const specs = [
+                { label: 'Date/S', value: c1, width: 7 }, { label: 'Qty', value: qty, width: 4 },
+                { label: 'FAT', value: fat, width: 3 }, { label: 'SNF', value: snf, width: 3 },
+                { label: 'Rate', value: rate, width: 4 }, { label: 'Amt', value: amt, width: 4 },
+            ];
+            return thermalTableRow(specs.map((col, i) => ({ ...col, align: i ? 'right' as const : 'left' as const })), { bold });
         };
         const tableRowPurchase = (c1: string, c2: string, qty: string, fat: string, snf: string, rate: string, amt: string, bold = false) => {
-            const row = `${fit(c1, 4, 'C')} ${fit(c2, 4, 'L')} ${fit(qty, 4, 'R')} ${fit(fat, 3, 'R')} ${fit(snf, 3, 'R')} ${fit(rate, 4, 'R')} ${fit(amt, 4, 'R')}`;
-            return `[L]${bold ? `<b>${row}</b>` : row}\n`;
+            const specs = [
+                { label: 'Code', value: c1, width: 4 }, { label: 'Time', value: c2, width: 4 },
+                { label: 'Qty', value: qty, width: 4 }, { label: 'FAT', value: fat, width: 3 },
+                { label: 'SNF', value: snf, width: 3 }, { label: 'Rate', value: rate, width: 4 },
+                { label: 'Amt', value: amt, width: 4 },
+            ];
+            return thermalTableRow(specs.map((col, i) => ({ ...col, align: i < 2 ? 'left' as const : 'right' as const })), { bold });
         };
 
         // Header row — short labels so they fit fixed thermal columns.
@@ -1008,14 +996,13 @@ export default function PurchaseScreen() {
                 }
             }
             const code = String(c.farmerCode || c.purchaseFarmer?.code || '-');
-            // Compact numeric formatting to fit fixed columns:
-            const qtyN = Number(c.quantity) || 0;
-            const qty = qtyN >= 100 ? qtyN.toFixed(0) : qtyN.toFixed(1); // 4 chars max
-            const fat = (Number(c.fat) || 0).toFixed(1);
-            const snf = (Number(c.snf) || 0).toFixed(1);
-            const rateN = Number(c.rate) || 0;
-            const rate = rateN >= 100 ? rateN.toFixed(0) : rateN.toFixed(1); // 4 chars max
-            const amt = Math.round(Number(c.amount) || 0).toString(); // integer, up to 4 chars (≤9999)
+            // Keep the saved numbers intact. A large value takes a labelled
+            // fallback row rather than being rounded or sliced to fit.
+            const qty = thermalNumber(c.quantity);
+            const fat = thermalNumber(c.fat);
+            const snf = thermalNumber(c.snf);
+            const rate = thermalNumber(c.rate);
+            const amt = thermalNumber(c.amount);
             if (isReport) {
                 payload += tableRowReport(`${dd}-${shiftLetter}`, qty, fat, snf, rate, amt);
             } else {
@@ -1087,7 +1074,7 @@ export default function PurchaseScreen() {
                 payload += fmtLeft(`${tShort.name} : ${farmerForHeader.name}`);
             }
         } else {
-            payload += `[L]${formatDateStr(`${entryDate.getFullYear()}-${String(entryDate.getMonth() + 1).padStart(2, '0')}-${String(entryDate.getDate()).padStart(2, '0')}`)}[C]${tShort.shortSummary}[R]${entryShift === 'morning' ? tShort.morningShort : tShort.eveningShort}\n`;
+            payload += threeCol(formatDateStr(`${entryDate.getFullYear()}-${String(entryDate.getMonth() + 1).padStart(2, '0')}-${String(entryDate.getDate()).padStart(2, '0')}`), tShort.shortSummary, entryShift === 'morning' ? tShort.morningShort : tShort.eveningShort);
         }
         payload += fmtLine();
         payload += twoCol(`${tShort.samples} :`, String(data.length));

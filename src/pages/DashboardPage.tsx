@@ -36,10 +36,10 @@ export function DashboardPage() {
   const fmt = (v: number) => `₹${v.toLocaleString('en-IN')}`
 
   const heroStats = [
-    { title: 'Total Revenue', value: fmt((analytics?.selling?.totalAmount || 0) + (analytics?.purchase?.totalAmount || 0)), sub: 'Selling + Purchase', icon: IndianRupee, accent: 'from-emerald-500 to-green-600', trend: analytics?.periodStats?.userGrowthPercent, trendUp: true },
+    { title: 'Milk Entry Value', value: fmt((analytics?.selling?.totalAmount || 0) + (analytics?.purchase?.totalAmount || 0)), sub: 'Selling + collection, all time', icon: IndianRupee, accent: 'from-emerald-500 to-green-600' },
     { title: 'Total Users', value: (analytics?.overview.totalUsers || 0).toLocaleString('en-IN'), sub: `${analytics?.overview.activeUsers || 0} active`, icon: Users, accent: 'from-primary to-emerald-600', trend: analytics?.periodStats?.userGrowthPercent },
-    { title: 'Milk Collected', value: `${(analytics?.purchase?.totalQuantity || analytics?.selling?.totalQuantity || 0).toFixed(1)} L`, sub: `${analytics?.overview.totalMilkCollections || 0} collections`, icon: Milk, accent: 'from-sky-500 to-blue-600' },
-    { title: 'Active Subs', value: (analytics?.overview.activeSubscriptions || 0).toLocaleString('en-IN'), sub: `${analytics?.overview.totalSubscriptions || 0} total plans`, icon: CreditCard, accent: 'from-violet-500 to-purple-600' },
+    { title: 'Milk Collected', value: `${(analytics?.purchase?.totalQuantity || 0).toFixed(1)} L`, sub: `${analytics?.overview.totalMilkCollections || 0} collections`, icon: Milk, accent: 'from-sky-500 to-blue-600' },
+    { title: 'Active Plans', value: (analytics?.overview.activeSubscriptions || 0).toLocaleString('en-IN'), sub: `${analytics?.overview.totalSubscriptions || 0} total plans`, icon: CreditCard, accent: 'from-violet-500 to-purple-600' },
   ]
 
   return (
@@ -52,7 +52,7 @@ export function DashboardPage() {
               <Activity className="w-3 h-3" /> Live Dashboard
             </div>
             <h1 className="text-2xl md:text-[26px] font-bold tracking-tight mt-3">Welcome back, Admin</h1>
-            <p className="text-sm text-muted-foreground mt-1">Here's what's happening with your dairy business today.</p>
+            <p className="text-sm text-muted-foreground mt-1">Business overview. Period filters apply to user growth; totals are all-time.</p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <div className="flex items-center gap-1 p-1 bg-card border border-border rounded-lg shadow-sm">
@@ -124,7 +124,7 @@ export function DashboardPage() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {[
           { title: 'Selling', amount: analytics?.selling?.totalAmount || 0, qty: analytics?.selling?.totalQuantity || 0, icon: ShoppingCart, color: 'text-emerald-600', bg: 'bg-emerald-500/10 border-emerald-500/20' },
-          { title: 'Purchase', amount: analytics?.purchase?.totalAmount || 0, qty: analytics?.purchase?.totalQuantity || 0, icon: Wallet, color: 'text-violet-600', bg: 'bg-violet-500/10 border-violet-500/20' },
+          { title: 'Collection', amount: analytics?.purchase?.totalAmount || 0, qty: analytics?.purchase?.totalQuantity || 0, icon: Wallet, color: 'text-violet-600', bg: 'bg-violet-500/10 border-violet-500/20' },
         ].map(b => (
           <Card key={b.title} className="p-5">
             <div className="flex items-center justify-between">
@@ -140,7 +140,7 @@ export function DashboardPage() {
               </div>
             </div>
             <div className="mt-4 flex items-center gap-2 text-xs">
-              <Badge variant="outline" className="bg-card">{filter}</Badge>
+              <Badge variant="outline" className="bg-card">All time</Badge>
               <span className="text-muted-foreground">Updated just now</span>
             </div>
           </Card>
@@ -154,10 +154,10 @@ export function DashboardPage() {
           <Card className="lg:col-span-2 overflow-hidden">
             <CardHeader className="flex flex-row items-center justify-between gap-4">
               <div>
-                <CardTitle className="flex items-center gap-2"><BarChart3 className="w-4 h-4 text-primary" /> Revenue Trend</CardTitle>
-                <CardDescription>Selling vs Purchase amount • {filter}</CardDescription>
+                <CardTitle className="flex items-center gap-2"><BarChart3 className="w-4 h-4 text-primary" /> Milk Entry Trend</CardTitle>
+                <CardDescription>Selling vs collection amount • last six months</CardDescription>
               </div>
-              <Badge variant="secondary" className="hidden sm:flex gap-1"><TrendingUp className="w-3 h-3" /> +12.5%</Badge>
+
             </CardHeader>
             <CardContent>
               <ResponsiveContainer width="100%" height={300}>
@@ -196,7 +196,7 @@ export function DashboardPage() {
             <CardContent>
               <ResponsiveContainer width="100%" height={220}>
                 <PieChart>
-                  <Pie data={analytics?.charts.userStatusDistribution || [{ name: 'Active', value: 65, color: '#22C55E' }, { name: 'Inactive', value: 25, color: '#E5E7EB' }, { name: 'Blocked', value: 10, color: '#EF4444' }]} cx="50%" cy="50%" innerRadius={55} outerRadius={85} paddingAngle={3} dataKey="value">
+                  <Pie data={analytics?.charts.userStatusDistribution || []} cx="50%" cy="50%" innerRadius={55} outerRadius={85} paddingAngle={3} dataKey="value">
                     {(analytics?.charts.userStatusDistribution || [{ color: '#22C55E' }, { color: '#E5E7EB' }, { color: '#EF4444' }]).map((e: any, i: number) => <Cell key={i} fill={e.color} />)}
                   </Pie>
                   <Tooltip />
@@ -271,13 +271,12 @@ export function DashboardPage() {
             <Activity className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-sm font-semibold">System Health • All services operational</p>
-            <p className="text-xs text-muted-foreground">Last synced just now • 99.9% uptime this month</p>
+            <p className="text-sm font-semibold">Dashboard summary</p>
+            <p className="text-xs text-muted-foreground">Summary based on available dashboard data</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <Badge variant="success">Operational</Badge>
-          <Badge variant="secondary">{analytics?.overview.totalMilkCollections || 0} collections today</Badge>
+          <Badge variant="secondary">{analytics?.overview.totalMilkCollections || 0} collections total</Badge>
         </div>
       </div>
     </div>

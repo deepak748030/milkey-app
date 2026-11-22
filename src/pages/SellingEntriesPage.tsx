@@ -1,5 +1,5 @@
 // File: src/pages/SellingEntriesPage.tsx
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { Edit2, Trash2, Sun, Moon, X, User } from 'lucide-react'
 import {
     getSellingEntries,
@@ -13,6 +13,7 @@ import {
 import { TableSkeleton } from '../components/TableSkeleton'
 import { Pagination } from '../components/Pagination'
 import { cn } from '../lib/utils'
+import { canEditSettlementEntry } from '../lib/adminFinancial'
 
 interface UserOption {
     _id: string
@@ -26,6 +27,8 @@ export function SellingEntriesPage() {
     const [members, setMembers] = useState<SellingMember[]>([])
     const [users, setUsers] = useState<UserOption[]>([])
     const [loading, setLoading] = useState(true)
+    const [loadError, setLoadError] = useState('')
+    const requestVersion = useRef(0)
     const [page, setPage] = useState(1)
     const [totalPages, setTotalPages] = useState(1)
     const [total, setTotal] = useState(0)
@@ -65,6 +68,8 @@ export function SellingEntriesPage() {
     }, [userId])
 
     const fetchEntries = useCallback(async () => {
+        const version = ++requestVersion.current
+        setLoadError('')
         try {
             setLoading(true)
             const res = await getSellingEntries({
@@ -76,6 +81,8 @@ export function SellingEntriesPage() {
                 endDate: endDate || undefined,
                 isPaid: isPaid || undefined
             })
+            if (version !== requestVersion.current) return
+            if (!res.success) throw new Error(res.message || 'Request failed')
             if (res.success) {
                 setEntries(res.response.data || [])
                 setTotalPages(res.response.pagination?.pages || 1)
@@ -83,17 +90,22 @@ export function SellingEntriesPage() {
                 setTotals(res.response.totals || { morningQuantity: 0, eveningQuantity: 0, totalQuantity: 0, amount: 0 })
             }
         } catch (err) {
+            if (version !== requestVersion.current) return
+            setEntries([])
+            setLoadError('Could not load selling entries. Please retry.')
             console.error('Failed to fetch entries:', err)
         } finally {
-            setLoading(false)
+            if (version === requestVersion.current) setLoading(false)
         }
     }, [page, memberId, userId, startDate, endDate, isPaid])
 
     useEffect(() => {
-        fetchEntries()
+        void fetchEntries()
+        return () => { ++requestVersion.current }
     }, [fetchEntries])
 
     const openEditModal = (entry: SellingEntry) => {
+        if (!canEditSettlementEntry(entry)) return
         setEditingEntry(entry)
         setEditFormData({
             morningQuantity: entry.morningQuantity,
@@ -107,11 +119,11 @@ export function SellingEntriesPage() {
 
     const handleEdit = async (e: React.FormEvent) => {
         e.preventDefault()
-        if (!editingEntry) return
+        if (!editingEntry || !canEditSettlementEntry(editingEntry)) return
 
         try {
             setSubmitting(true)
-            await updateSellingEntry(editingEntry._id, editFormData)
+            await updateSellingEntry(editingEntry._id, { morningQuantity: editFormData.morningQuantity, eveningQuantity: editFormData.eveningQuantity, rate: editFormData.rate, notes: editFormData.notes })
             setEditModalOpen(false)
             fetchEntries()
         } catch (err) {
@@ -121,10 +133,11 @@ export function SellingEntriesPage() {
         }
     }
 
-    const handleDelete = async (id: string) => {
+    const handleDelete = async (entry: SellingEntry) => {
+        if (!canEditSettlementEntry(entry)) return
         if (!confirm('Are you sure you want to delete this entry?')) return
         try {
-            await deleteSellingEntry(id)
+            await deleteSellingEntry(entry._id)
             fetchEntries()
         } catch (err) {
             console.error('Failed to delete entry:', err)
@@ -158,15 +171,16 @@ export function SellingEntriesPage() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <h1 className="text-2xl font-bold text-foreground">Selling Entries</h1>
-                    <p className="text-muted-foreground">View all milk selling entries</p>
+                    <p className="text-muted-foreground">View all milk selling entries. Settled entries are read-only.</p>
                 </div>
-                <div className="flex flex-wrap gap-4 text-sm text-muted-foreground">
+                {!loadError && !loading && <div className="flex flex-wrap gap-4 text-sm text-muted-foreground">
                     <span>Total: <span className="font-medium text-foreground">{total}</span> entries</span>
-                    <span>Qty: <span className="font-medium text-foreground">{totals.totalQuantity.toFixed(2)} L</span></span>
-                    <span>Amount: <span className="font-medium text-foreground">{formatCurrency(totals.amount)}</span></span>
-                </div>
+                    <span>Qty: <span className="font-medium text-foreground">{userId || memberId ? 'Unavailable for selected owner/customer' : `${totals.totalQuantity.toFixed(2)} L`}</span></span>
+                    <span>Amount: <span className="font-medium text-foreground">{userId || memberId ? 'Unavailable for selected owner/customer' : formatCurrency(totals.amount)}</span></span>
+                </div>}
             </div>
 
+            {loadError && <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">{loadError} <button className="underline" onClick={() => void fetchEntries()}>Retry</button></div>}
             {/* Filters */}
             <div className="rounded-xl border bg-card p-4 shadow-soft">
                 <div className="flex flex-wrap items-end gap-4">
@@ -254,7 +268,7 @@ export function SellingEntriesPage() {
                             </div>
                         </div>
                     ))
-                ) : entries.length === 0 ? (
+                ) : loadError ? null : entries.length === 0 ? (
                     <div className="bg-card border border-border rounded-lg p-8 text-center">
                         <p className="text-sm text-muted-foreground">No entries found</p>
                     </div>
@@ -298,10 +312,10 @@ export function SellingEntriesPage() {
                                 <div className="flex items-center justify-between pt-2 border-t border-border">
                                     <span className="text-xs text-muted-foreground">Rate: ₹{entry.rate} • Total: {totalQty.toFixed(2)} L</span>
                                     <div className="flex items-center gap-1">
-                                        <button onClick={() => openEditModal(entry)} className="p-2 hover:bg-muted rounded-lg transition-colors">
+                                        <button onClick={() => openEditModal(entry)} disabled={!canEditSettlementEntry(entry)} title={entry.isPaid ? "Settled entries are read-only" : "Edit"} className="p-2 hover:bg-muted rounded-lg transition-colors">
                                             <Edit2 className="w-4 h-4 text-muted-foreground" />
                                         </button>
-                                        <button onClick={() => handleDelete(entry._id)} className="p-2 hover:bg-destructive/10 rounded-lg transition-colors">
+                                        <button onClick={() => handleDelete(entry)} disabled={!canEditSettlementEntry(entry)} title={entry.isPaid ? "Settled entries are read-only" : "Delete"} className="p-2 hover:bg-destructive/10 rounded-lg transition-colors">
                                             <Trash2 className="w-4 h-4 text-destructive" />
                                         </button>
                                     </div>
@@ -315,7 +329,7 @@ export function SellingEntriesPage() {
             {/* Desktop Table */}
             {loading ? (
                 <div className="hidden md:block"><TableSkeleton rows={10} columns={10} /></div>
-            ) : entries.length === 0 ? (
+            ) : loadError ? null : entries.length === 0 ? (
                 <div className="hidden md:block bg-card border border-border rounded-lg p-12 text-center">
                     <p className="text-muted-foreground">No entries found</p>
                 </div>
@@ -396,16 +410,14 @@ export function SellingEntriesPage() {
                                             <td className="px-4 py-3">
                                                 <div className="flex items-center justify-center gap-1">
                                                     <button
-                                                        onClick={() => openEditModal(entry)}
+                                                        onClick={() => openEditModal(entry)} disabled={!canEditSettlementEntry(entry)} title={entry.isPaid ? "Settled entries are read-only" : "Edit"}
                                                         className="p-2 hover:bg-muted rounded-lg transition-colors text-muted-foreground hover:text-foreground"
-                                                        title="Edit"
                                                     >
                                                         <Edit2 className="w-4 h-4" />
                                                     </button>
                                                     <button
-                                                        onClick={() => handleDelete(entry._id)}
+                                                        onClick={() => handleDelete(entry)} disabled={!canEditSettlementEntry(entry)} title={entry.isPaid ? "Settled entries are read-only" : "Delete"}
                                                         className="p-2 hover:bg-destructive/10 rounded-lg transition-colors text-muted-foreground hover:text-destructive"
-                                                        title="Delete"
                                                     >
                                                         <Trash2 className="w-4 h-4" />
                                                     </button>
@@ -487,18 +499,6 @@ export function SellingEntriesPage() {
                                     onChange={e => setEditFormData(f => ({ ...f, notes: e.target.value }))}
                                     className="w-full px-4 py-2.5 bg-input border border-input rounded-lg text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                                 />
-                            </div>
-                            <div className="flex items-center gap-2">
-                                <input
-                                    type="checkbox"
-                                    id="isPaid"
-                                    checked={editFormData.isPaid}
-                                    onChange={e => setEditFormData(f => ({ ...f, isPaid: e.target.checked }))}
-                                    className="w-4 h-4 rounded border-border"
-                                />
-                                <label htmlFor="isPaid" className="text-sm font-medium text-muted-foreground">
-                                    Mark as Paid
-                                </label>
                             </div>
                             <div className="flex gap-3 pt-4">
                                 <button

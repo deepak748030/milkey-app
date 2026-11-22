@@ -276,8 +276,6 @@ function HindiLineCanvas({ job }: { job: RenderJob }) {
             }}
         >
             <Text
-                numberOfLines={1}
-                ellipsizeMode="clip"
                 style={{
                     color: '#000000',
                     fontSize,
@@ -290,8 +288,6 @@ function HindiLineCanvas({ job }: { job: RenderJob }) {
             </Text>
             {job.rightText !== undefined ? (
                 <Text
-                    numberOfLines={1}
-                    ellipsizeMode="clip"
                     style={{
                         color: '#000000',
                         fontSize,

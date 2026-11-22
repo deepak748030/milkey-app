@@ -1,3 +1,4 @@
+import { thermalNumber } from '@/lib/thermalTable';
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, ActivityIndicator, ToastAndroid, Platform } from 'react-native';
 import { Pressable } from '@/components/ui/HapticPressable';
@@ -210,7 +211,7 @@ export default function RegisterPaymentSlipScreen() {
     // Older payments do not have a reliably recoverable split.
     const slipSavedTotal = payment?.totalMilkAmount ?? 0;
     const slipMilkEquation = payment?.entriesAmount != null && payment.extraMilkAmount != null
-        ? `${payment.entriesAmount.toFixed(2)} + ${payment.extraMilkAmount.toFixed(2)} = ${slipSavedTotal.toFixed(2)}`
+        ? `${thermalNumber(payment.entriesAmount)} + ${thermalNumber(payment.extraMilkAmount)} = ${thermalNumber(slipSavedTotal)}`
         : slipSavedTotal.toFixed(2);
     const slipMilkAmount = slipSavedTotal;
 
@@ -222,15 +223,15 @@ export default function RegisterPaymentSlipScreen() {
         const amt = Number(a?.settledAmount) || Number(a?.amount) || 0;
         return sum + amt;
     }, 0);
-    const slipAdvance =
-        (payment?.totalAdvanceDeduction || 0) > 0
-            ? (payment?.totalAdvanceDeduction || 0)
-            : slipAdvanceFromRows;
+    // Preserve the existing legacy display fallback: older API records may
+    // contain schema-default zeros rather than a recorded settlement value.
+    const slipAdvance = (payment?.totalAdvanceDeduction || 0) > 0
+        ? (payment?.totalAdvanceDeduction || 0)
+        : slipAdvanceFromRows;
     const slipPreviousBalance = payment?.previousBalance || 0;
-    const slipTotalPayable =
-        (payment?.netPayable || 0) !== 0
-            ? (payment?.netPayable || 0)
-            : slipMilkAmount - slipAdvance + slipPreviousBalance;
+    const slipTotalPayable = (payment?.netPayable || 0) !== 0
+        ? (payment?.netPayable || 0)
+        : slipMilkAmount - slipAdvance + slipPreviousBalance;
 
     const generateHtml = () => {
         if (!payment) return '';
@@ -369,13 +370,13 @@ export default function RegisterPaymentSlipScreen() {
         payload += labelValueWrap(`${t.name}:`, p.farmer?.name || '-');
         payload += feed(1);
         payload += fmtLine();
-        payload += twoCol(`${t.lastPayment}:`, (p.previousBalance || 0).toFixed(0));
+        payload += twoCol(`${t.lastPayment}:`, (p.previousBalance || 0).toFixed(2));
         payload += twoCol(`${t.milkAmount}:`, `${slipMilkEquation}`);
-        payload += twoCol(`${t.advanceProduct}:`, slipAdvance.toFixed(0));
-        payload += twoCol(`${t.totalPayable}:`, slipTotalPayable.toFixed(0));
-        payload += twoCol(`${t.paidAmount}:`, (p.amount || 0).toFixed(0));
+        payload += twoCol(`${t.advanceProduct}:`, slipAdvance.toFixed(2));
+        payload += twoCol(`${t.totalPayable}:`, slipTotalPayable.toFixed(2));
+        payload += twoCol(`${t.paidAmount}:`, (p.amount || 0).toFixed(2));
         payload += fmtLine();
-        payload += twoCol(`${t.closingBal}:`, (p.closingBalance || 0).toFixed(0), { bold: true });
+        payload += twoCol(`${t.closingBal}:`, (p.closingBalance || 0).toFixed(2), { bold: true });
         payload += brandedFooter(printSettings?.extraInfo?.trim() || t.thankYou);
         return payload;
     };

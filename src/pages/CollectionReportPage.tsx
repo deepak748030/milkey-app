@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { BarChart3, RefreshCw, Filter } from 'lucide-react'
 import { getAdminCollectionReport, getAdminUsersList } from '@/lib/api'
 
@@ -6,6 +6,8 @@ export function CollectionReportPage() {
     const [report, setReport] = useState<any[]>([])
     const [totals, setTotals] = useState<any>({})
     const [loading, setLoading] = useState(true)
+    const [error, setError] = useState('')
+    const reportRequest = useRef(0)
     const [startDate, setStartDate] = useState('')
     const [endDate, setEndDate] = useState('')
     const [userId, setUserId] = useState('')
@@ -20,7 +22,9 @@ export function CollectionReportPage() {
     }, [])
 
     const fetchReport = useCallback(async () => {
+        const request = ++reportRequest.current
         setLoading(true)
+        setError('')
         try {
             const res = await getAdminCollectionReport({
                 startDate: startDate || undefined,
@@ -28,18 +32,25 @@ export function CollectionReportPage() {
                 userId: userId || undefined,
                 groupBy
             })
-            if (res.success) {
-                setReport(res.response.report)
-                setTotals(res.response.totals)
-            }
-        } catch (e) { console.error(e) }
-        finally { setLoading(false) }
+            if (request !== reportRequest.current) return
+            if (!res.success) throw new Error(res.message || 'Failed to load collection report')
+            setReport(res.response.report || [])
+            setTotals(res.response.totals || {})
+        } catch (e) {
+            if (request !== reportRequest.current) return
+            console.error(e)
+            setReport([])
+            setTotals({})
+            setError('Collection report could not be loaded. Please retry; owner-filtered reports may require an API update.')
+        } finally {
+            if (request === reportRequest.current) setLoading(false)
+        }
     }, [startDate, endDate, userId, groupBy])
 
     useEffect(() => { fetchUsers() }, [fetchUsers])
     useEffect(() => {
         const t = setTimeout(fetchReport, 300)
-        return () => clearTimeout(t)
+        return () => { clearTimeout(t); ++reportRequest.current }
     }, [fetchReport])
 
     const clearFilters = () => {
@@ -61,8 +72,10 @@ export function CollectionReportPage() {
                 </button>
             </div>
 
+            {error && <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">{error}</div>}
+            {groupBy === 'farmer' && <p className="text-sm text-muted-foreground">Older code-only entries may appear under Unknown; totals include them.</p>}
             {/* Stats */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {!error && !loading && <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="bg-card rounded-lg border border-border p-3 sm:p-4">
                     <p className="text-xs sm:text-sm text-muted-foreground">Total Records</p>
                     <p className="text-xl sm:text-2xl font-bold">{totals.count || 0}</p>
@@ -79,7 +92,7 @@ export function CollectionReportPage() {
                     <p className="text-xs sm:text-sm text-muted-foreground">Avg Rate</p>
                     <p className="text-xl sm:text-2xl font-bold">₹{(totals.avgRate || 0).toFixed(2)}</p>
                 </div>
-            </div>
+            </div>}
 
             {/* Filters */}
             <div className="bg-card rounded-lg border border-border p-4 space-y-4">
@@ -130,6 +143,8 @@ export function CollectionReportPage() {
                                         ))}
                                     </tr>
                                 ))
+                            ) : error ? (
+                                <tr><td colSpan={7} className="px-4 py-12 text-center text-destructive">Report unavailable</td></tr>
                             ) : report.length === 0 ? (
                                 <tr>
                                     <td colSpan={7} className="px-4 py-12 text-center text-muted-foreground">

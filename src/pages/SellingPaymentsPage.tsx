@@ -1,17 +1,17 @@
 // File: src/pages/SellingPaymentsPage.tsx
-import { useState, useEffect, useCallback } from 'react'
-import { Eye, CreditCard, Banknote, Building, FileText, Trash2, User } from 'lucide-react'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { Eye, CreditCard, Banknote, Building, FileText, User } from 'lucide-react'
 import {
     getMemberPayments,
     getSellingMembersList,
     getAdminUsersList,
-    deleteMemberPayment,
     MemberPayment,
     SellingMember
 } from '../lib/api'
 import { TableSkeleton } from '../components/TableSkeleton'
 import { Pagination } from '../components/Pagination'
 import { cn } from '../lib/utils'
+import { formatSavedSellingAdvance } from '../lib/adminFinancial'
 
 interface UserOption {
     _id: string
@@ -32,6 +32,8 @@ export function SellingPaymentsPage() {
     const [members, setMembers] = useState<SellingMember[]>([])
     const [users, setUsers] = useState<UserOption[]>([])
     const [loading, setLoading] = useState(true)
+    const [loadError, setLoadError] = useState('')
+    const requestVersion = useRef(0)
     const [page, setPage] = useState(1)
     const [totalPages, setTotalPages] = useState(1)
     const [total, setTotal] = useState(0)
@@ -61,6 +63,8 @@ export function SellingPaymentsPage() {
     }, [userId])
 
     const fetchPayments = useCallback(async () => {
+        const version = ++requestVersion.current
+        setLoadError('')
         try {
             setLoading(true)
             const res = await getMemberPayments({
@@ -71,6 +75,8 @@ export function SellingPaymentsPage() {
                 startDate: startDate || undefined,
                 endDate: endDate || undefined
             })
+            if (version !== requestVersion.current) return
+            if (!res.success) throw new Error(res.message || 'Request failed')
             if (res.success) {
                 setPayments(res.response.data || [])
                 setTotalPages(res.response.pagination?.pages || 1)
@@ -78,25 +84,19 @@ export function SellingPaymentsPage() {
                 setTotals(res.response.totals || { amount: 0, sellAmount: 0, quantity: 0 })
             }
         } catch (err) {
+            if (version !== requestVersion.current) return
+            setPayments([])
+            setLoadError('Could not load payment history. Please retry.')
             console.error('Failed to fetch payments:', err)
         } finally {
-            setLoading(false)
+            if (version === requestVersion.current) setLoading(false)
         }
     }, [page, memberId, userId, startDate, endDate])
 
     useEffect(() => {
-        fetchPayments()
+        void fetchPayments()
+        return () => { ++requestVersion.current }
     }, [fetchPayments])
-
-    const handleDelete = async (id: string) => {
-        if (!confirm('Are you sure you want to delete this payment? This will restore the entries to unpaid.')) return
-        try {
-            await deleteMemberPayment(id)
-            fetchPayments()
-        } catch (err) {
-            console.error('Failed to delete payment:', err)
-        }
-    }
 
     const clearFilters = () => {
         setMemberId('')
@@ -115,7 +115,7 @@ export function SellingPaymentsPage() {
         })
     }
 
-    const formatCurrency = (val: number) => `₹${val.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
+    const formatCurrency = (val: number | null | undefined) => val == null || !Number.isFinite(val) ? 'Not recorded' : `₹${val.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
     const hasFilters = memberId || userId || startDate || endDate
 
@@ -125,14 +125,16 @@ export function SellingPaymentsPage() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <h1 className="text-2xl font-bold text-foreground">Selling Payments</h1>
-                    <p className="text-muted-foreground">View all member payment records</p>
+                    <p className="text-muted-foreground">View all customer payment records</p>
                 </div>
-                <div className="flex flex-wrap gap-4 text-sm text-muted-foreground">
+                {!loadError && !loading && <div className="flex flex-wrap gap-4 text-sm text-muted-foreground">
                     <span>Total: <span className="font-medium text-foreground">{total}</span> payments</span>
-                    <span>Paid: <span className="font-medium text-success">{formatCurrency(totals.amount)}</span></span>
-                </div>
+                    <span>Paid: <span className="font-medium text-success">{userId || memberId ? 'Unavailable for selected owner/customer' : formatCurrency(totals.amount)}</span></span>
+                </div>}
             </div>
 
+            <p className="text-sm text-muted-foreground">Payment history is read-only in admin to protect settlement allocations.</p>
+            {loadError && <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">{loadError} <button className="underline" onClick={() => void fetchPayments()}>Retry</button></div>}
             {/* Filters */}
             <div className="rounded-xl border bg-card p-4 shadow-soft">
                 <div className="flex flex-wrap items-end gap-4">
@@ -150,13 +152,13 @@ export function SellingPaymentsPage() {
                         </select>
                     </div>
                     <div className="min-w-[180px]">
-                        <label className="block text-sm font-medium text-muted-foreground mb-1.5">Member</label>
+                        <label className="block text-sm font-medium text-muted-foreground mb-1.5">Customer</label>
                         <select
                             value={memberId}
                             onChange={e => { setMemberId(e.target.value); setPage(1) }}
                             className="w-full px-4 py-2.5 bg-input border border-input rounded-lg text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                         >
-                            <option value="">All Members</option>
+                            <option value="">All Customers</option>
                             {members.map(m => (
                                 <option key={m._id} value={m._id}>{m.name} - {m.mobile}</option>
                             ))}
@@ -207,7 +209,7 @@ export function SellingPaymentsPage() {
                             </div>
                         </div>
                     ))
-                ) : payments.length === 0 ? (
+                ) : loadError ? null : payments.length === 0 ? (
                     <div className="bg-card border border-border rounded-lg p-8 text-center">
                         <p className="text-sm text-muted-foreground">No payments found</p>
                     </div>
@@ -243,19 +245,17 @@ export function SellingPaymentsPage() {
                                     <p className="text-[10px] text-muted-foreground uppercase">Balance</p>
                                     <p className={cn(
                                         'font-medium',
-                                        payment.closingBalance > 0 ? 'text-destructive' :
-                                            payment.closingBalance < 0 ? 'text-success' : 'text-foreground'
+                                        payment.closingBalance > 0 ? 'text-success' :
+                                            payment.closingBalance < 0 ? 'text-destructive' : 'text-foreground'
                                     )}>
                                         {formatCurrency(payment.closingBalance)}
                                     </p>
                                 </div>
                             </div>
+                            <p className="text-xs text-muted-foreground mb-2">Selling Advance: {formatSavedSellingAdvance(payment)}</p>
                             <div className="flex items-center justify-end gap-1 pt-2 border-t border-border">
                                 <button onClick={() => setSelectedPayment(payment)} className="p-2 hover:bg-muted rounded-lg transition-colors">
                                     <Eye className="w-4 h-4 text-muted-foreground" />
-                                </button>
-                                <button onClick={() => handleDelete(payment._id)} className="p-2 hover:bg-destructive/10 rounded-lg transition-colors">
-                                    <Trash2 className="w-4 h-4 text-destructive" />
                                 </button>
                             </div>
                         </div>
@@ -266,7 +266,7 @@ export function SellingPaymentsPage() {
             {/* Desktop Table */}
             {loading ? (
                 <div className="hidden md:block"><TableSkeleton rows={10} columns={11} /></div>
-            ) : payments.length === 0 ? (
+            ) : loadError ? null : payments.length === 0 ? (
                 <div className="hidden md:block bg-card border border-border rounded-lg p-12 text-center">
                     <p className="text-muted-foreground">No payments found</p>
                 </div>
@@ -277,7 +277,7 @@ export function SellingPaymentsPage() {
                             <thead className="bg-muted/50 border-b border-border">
                                 <tr>
                                     <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Date</th>
-                                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Member</th>
+                                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Customer</th>
                                     <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Owner</th>
                                     <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Period</th>
                                     <th className="px-4 py-3 text-right text-sm font-medium text-muted-foreground">Quantity</th>
@@ -334,8 +334,8 @@ export function SellingPaymentsPage() {
                                         <td className="px-4 py-3 text-right">
                                             <span className={cn(
                                                 'font-medium',
-                                                payment.closingBalance > 0 ? 'text-destructive' :
-                                                    payment.closingBalance < 0 ? 'text-success' : 'text-foreground'
+                                                payment.closingBalance > 0 ? 'text-success' :
+                                                    payment.closingBalance < 0 ? 'text-destructive' : 'text-foreground'
                                             )}>
                                                 {formatCurrency(payment.closingBalance)}
                                             </span>
@@ -348,13 +348,6 @@ export function SellingPaymentsPage() {
                                                     title="View Details"
                                                 >
                                                     <Eye className="w-4 h-4" />
-                                                </button>
-                                                <button
-                                                    onClick={() => handleDelete(payment._id)}
-                                                    className="p-2 hover:bg-destructive/10 rounded-lg transition-colors text-muted-foreground hover:text-destructive"
-                                                    title="Delete"
-                                                >
-                                                    <Trash2 className="w-4 h-4" />
                                                 </button>
                                             </div>
                                         </td>
@@ -380,7 +373,7 @@ export function SellingPaymentsPage() {
                         <h2 className="text-lg font-semibold tracking-tight text-foreground mb-4">Payment Details</h2>
                         <div className="space-y-3">
                             <div className="flex justify-between">
-                                <span className="text-muted-foreground">Member</span>
+                                <span className="text-muted-foreground">Customer</span>
                                 <span className="font-medium text-foreground">{selectedPayment.member?.name || 'Unknown'}</span>
                             </div>
                             <div className="flex justify-between">
@@ -417,6 +410,10 @@ export function SellingPaymentsPage() {
                                 <span className="text-foreground">{formatCurrency(selectedPayment.previousBalance)}</span>
                             </div>
                             <div className="flex justify-between">
+                                <span className="text-muted-foreground">Selling Advance</span>
+                                <span className="text-foreground">{formatSavedSellingAdvance(selectedPayment)}</span>
+                            </div>
+                            <div className="flex justify-between">
                                 <span className="text-muted-foreground">Net Payable</span>
                                 <span className="text-foreground">{formatCurrency(selectedPayment.netPayable)}</span>
                             </div>
@@ -439,8 +436,8 @@ export function SellingPaymentsPage() {
                                 <span className="text-muted-foreground">Closing Balance</span>
                                 <span className={cn(
                                     'font-semibold',
-                                    selectedPayment.closingBalance > 0 ? 'text-destructive' :
-                                        selectedPayment.closingBalance < 0 ? 'text-success' : 'text-foreground'
+                                    selectedPayment.closingBalance > 0 ? 'text-success' :
+                                        selectedPayment.closingBalance < 0 ? 'text-destructive' : 'text-foreground'
                                 )}>
                                     {formatCurrency(selectedPayment.closingBalance)}
                                 </span>
