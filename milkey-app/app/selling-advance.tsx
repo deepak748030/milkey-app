@@ -34,7 +34,9 @@ import {
 import { useTheme } from '@/hooks/useTheme';
 import { SubscriptionModal } from '@/components/SubscriptionModal';
 import { useSubscriptionCheck } from '@/hooks/useSubscriptionCheck';
-import { membersApi, Member } from '@/lib/milkeyApi';
+import { membersApi, Member, printSettingsApi, PrintSettings } from '@/lib/milkeyApi';
+import { useBluetoothPrinter } from '@/hooks/useBluetoothPrinter';
+import { printSellingAdvanceReport } from '@/lib/sellingAdvancePrint';
 import { Calendar } from '@/components/Calendar';
 import AmountFilterIcon from '@/components/AmountFilterIcon';
 import {
@@ -68,6 +70,10 @@ const todayIso = () => new Date().toISOString().slice(0, 10);
 export default function SellingAdvanceScreen() {
     const { colors } = useTheme();
     const insets = useSafeAreaInsets();
+    const { isConnected: isPrinterConnected, isPrinting, printText } = useBluetoothPrinter();
+    const [printSettings, setPrintSettings] = useState<PrintSettings | null>(null);
+    const printBusyRef = useRef(false);
+    const [printBusy, setPrintBusy] = useState(false);
     const {
         hasAccess,
         showSubscriptionModal,
@@ -93,6 +99,8 @@ export default function SellingAdvanceScreen() {
     const [search, setSearch] = useState('');
     const [customerQuery, setCustomerQuery] = useState('');
     const [amountSort, setAmountSort] = useState<'asc' | 'desc' | null>(null);
+    const [loadedQuery, setLoadedQuery] = useState<string | null>(null);
+    const queryKey = JSON.stringify([search.trim(), amountSort]);
     const [showDatePicker, setShowDatePicker] = useState(false);
     const [form, setForm] = useState<{
         memberId: string;
@@ -125,7 +133,9 @@ export default function SellingAdvanceScreen() {
                 setTotalCount(advancesRes.response.total || 0);
                 setTotalPending(advancesRes.response.summary?.advancePending || 0);
                 setHasMore(page < (advancesRes.response.pagination?.pages || 1));
+                setLoadedQuery(JSON.stringify([search.trim(), amountSort]));
             } else {
+                setLoadedQuery(null);
                 setError(advancesRes.message || 'Could not load selling advances.');
                 setAdvances([]);
                 setTotalCount(0);
@@ -147,6 +157,14 @@ export default function SellingAdvanceScreen() {
         const timer = setTimeout(() => void load(false), search ? 300 : 0);
         return () => { clearTimeout(timer); ++requestGeneration.current; };
     }, [load, search]));
+
+    useFocusEffect(useCallback(() => {
+        let active = true;
+        printSettingsApi.get().then(res => {
+            if (active && res.success && res.response) setPrintSettings(res.response);
+        }).catch(() => {});
+        return () => { active = false; };
+    }, []));
 
     const memberName = useCallback((advance: SellingAdvance) => {
         if (advance.member && typeof advance.member === 'object') return advance.member.name || 'Customer';
@@ -253,9 +271,33 @@ export default function SellingAdvanceScreen() {
     }, [reportHtml]);
 
     const printReport = useCallback(async () => {
-        try { await Print.printAsync({ html: reportHtml() }); }
-        catch { Alert.alert('Error', 'Failed to print advances.'); }
-    }, [reportHtml]);
+        if (printBusyRef.current || isPrinting) return;
+        if (loading || loadingMore || error || loadedQuery !== queryKey) {
+            Alert.alert('Please wait', error || 'Wait for the current advance list to finish loading, then print.');
+            return;
+        }
+        // Print exactly the filtered rows currently shown, not an unrelated page
+        // or an unlabelled partial list of all advances.
+        const rows = filtered.map(advance => ({
+            name: memberName(advance),
+            note: advance.note || '-',
+            amount: Number(advance.amount || 0),
+            remaining: remainingSellingAdvance(advance),
+            date: advance.date,
+            status: Number(advance.settledAmount || 0) > 0 ? 'Partial' : 'Pending',
+        }));
+        printBusyRef.current = true;
+        setPrintBusy(true);
+        try {
+            const result = await printSellingAdvanceReport(rows, printSettings, totalCount, isPrinterConnected, printText);
+            if (result === 'empty') Alert.alert('No advances', 'There are no displayed advances to print.');
+            else if (result === 'disconnected') Alert.alert('Printer not connected', 'Connect your Bluetooth thermal printer from the top bar, then try again.');
+            else if (result === 'failed') Alert.alert('Print failed', 'Could not print. Check the Bluetooth printer connection and try again.');
+        } finally {
+            printBusyRef.current = false;
+            setPrintBusy(false);
+        }
+    }, [error, filtered, isPrinterConnected, isPrinting, loadedQuery, loading, loadingMore, memberName, printSettings, printText, queryKey, totalCount]);
 
     const onRefresh = useCallback(() => {
         setRefreshing(true);
@@ -345,7 +387,7 @@ export default function SellingAdvanceScreen() {
                     <Pressable onPress={() => void exportPdf()} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, backgroundColor: '#EAAA00', borderRadius: 6, paddingHorizontal: 10, height: 36 }}>
                         <FileText size={15} color={colors.white} /><Text style={{ fontSize: 11, fontWeight: '700', color: colors.white }}>PDF</Text>
                     </Pressable>
-                    <Pressable onPress={() => void printReport()} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, backgroundColor: colors.primary, borderRadius: 6, paddingHorizontal: 10, height: 36 }}>
+                    <Pressable onPress={() => void printReport()} disabled={printBusy || isPrinting} accessibilityRole="button" accessibilityLabel="Print customer advances" style={{ opacity: printBusy || isPrinting ? 0.6 : 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, backgroundColor: colors.primary, borderRadius: 6, paddingHorizontal: 10, height: 36 }}>
                         <Printer size={15} color={colors.white} /><Text style={{ fontSize: 11, fontWeight: '700', color: colors.white }}>Print</Text>
                     </Pressable>
                     <AmountFilterIcon sort={amountSort} onToggle={() => setAmountSort((prev) => prev === 'asc' ? 'desc' : 'asc')} />

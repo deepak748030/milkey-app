@@ -110,7 +110,7 @@ export function RegisterAdvancesPage() {
             {/* Header */}
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
-                    <h1 className="text-2xl font-bold text-foreground">Register Advances</h1>
+                    <h1 className="text-2xl font-bold text-foreground">Collection Advances</h1>
                     <p className="text-sm text-muted-foreground mt-1">
                         {total} total advance{total !== 1 ? 's' : ''}
                     </p>
@@ -178,7 +178,7 @@ export function RegisterAdvancesPage() {
                                 className="w-full px-3 py-2 rounded-lg border border-border bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
                             >
                                 <option value="all">All</option>
-                                <option value="pending">Pending (Unpaid)</option>
+                                <option value="pending">Pending only</option>
                                 <option value="settled">Settled (Paid)</option>
                             </select>
                         </div>
@@ -224,6 +224,7 @@ export function RegisterAdvancesPage() {
                 </div>
             )}
 
+            <p className="text-sm text-muted-foreground">Partial advances are included under All; the pending filter shows pending status only.</p>
             {/* Mobile Cards */}
             <div className="md:hidden space-y-3">
                 {loading ? (
@@ -260,6 +261,7 @@ export function RegisterAdvancesPage() {
                                 <p className="font-medium mb-1 text-foreground">
                                     {advance.farmer?.name || '-'}
                                 </p>
+                                {advance.status === 'partial' && <p className="text-sm text-muted-foreground mb-2">Remaining: {advance.settledAmount == null ? 'Not recorded' : formatAmount(Math.max(0, advance.amount - advance.settledAmount))}</p>}
                                 {advance.note && (
                                     <p className="text-sm mb-2 line-clamp-2 text-muted-foreground">
                                         {advance.note}
@@ -273,7 +275,7 @@ export function RegisterAdvancesPage() {
                                         'text-xs px-2 py-0.5 rounded-full',
                                         isPaid ? 'bg-destructive/20 text-destructive' : 'bg-warning/20 text-warning'
                                     )}>
-                                        {isPaid ? 'Settled' : 'Pending'}
+                                        {advance.isDeleted ? 'Deleted' : advance.status === 'partial' ? 'Partial' : isPaid ? 'Settled' : 'Pending'}
                                     </span>
                                 </div>
                             </div>
@@ -299,6 +301,8 @@ export function RegisterAdvancesPage() {
                                     <th className="px-4 py-3 text-left text-sm font-semibold text-foreground">Name</th>
                                     <th className="px-4 py-3 text-left text-sm font-semibold text-foreground">Note</th>
                                     <th className="px-4 py-3 text-right text-sm font-semibold text-foreground">Amount</th>
+                                    <th className="px-4 py-3 text-right text-sm font-semibold text-foreground">Remaining</th>
+                                    <th className="px-4 py-3 text-left text-sm font-semibold text-foreground">Status</th>
                                     <th className="px-4 py-3 text-left text-sm font-semibold text-foreground">Date</th>
                                 </tr>
                             </thead>
@@ -330,6 +334,8 @@ export function RegisterAdvancesPage() {
                                                     {formatAmount(advance.amount)}
                                                 </span>
                                             </td>
+                                            <td className="px-4 py-3 text-right text-sm">{advance.status === 'settled' ? formatAmount(0) : advance.settledAmount == null ? 'Not recorded' : formatAmount(Math.max(0, advance.amount - advance.settledAmount))}</td>
+                                            <td className="px-4 py-3 text-sm capitalize">{advance.isDeleted ? 'Deleted' : advance.status}</td>
                                             <td className="px-4 py-3">
                                                 <span className="text-sm text-muted-foreground">
                                                     {formatDate(advance.date)}

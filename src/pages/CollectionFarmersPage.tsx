@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Search, RefreshCw, UserPlus, Trash2, RotateCcw, AlertTriangle, TableProperties, ChevronDown } from 'lucide-react'
 import { Pagination } from '@/components/Pagination'
+import { collectionRateBasis } from '@/lib/adminFinancial'
 import { getAdminPurchaseFarmers, getAdminUsersList, deleteAdminPurchaseFarmer, restoreAdminPurchaseFarmer, permanentDeleteAdminPurchaseFarmer, getAdminRateSettingSettings, type AdminPurchaseFarmer, type AdminRateChartSetting } from '@/lib/api'
 
 const FAT_RATIO = 0.08
@@ -120,7 +121,7 @@ export function CollectionFarmersPage() {
                     <p className="text-xl sm:text-2xl font-bold">{pagination.total}</p>
                 </div>
                 <div className="bg-card rounded-lg border border-border p-3 sm:p-4">
-                    <p className="text-xs sm:text-sm text-muted-foreground">Total Amount</p>
+                    <p className="text-xs sm:text-sm text-muted-foreground">Amount on this page</p>
                     <p className="text-xl sm:text-2xl font-bold text-green-600">₹{farmers.reduce((s, f) => s + (f.totalAmount || 0), 0).toFixed(2)}</p>
                 </div>
             </div>
@@ -145,7 +146,7 @@ export function CollectionFarmersPage() {
                 </div>
             </div>
 
-            {/* Rate Setting Settings (embedded) */}
+            {/* Rate Settings (embedded) */}
             <div className="bg-card rounded-lg border border-border overflow-hidden">
                 <button
                     onClick={() => setRateOpen(o => !o)}
@@ -154,7 +155,7 @@ export function CollectionFarmersPage() {
                     <div className="flex items-center gap-2">
                         <TableProperties className="w-5 h-5 text-primary" />
                         <div className="text-left">
-                            <p className="font-semibold text-foreground">Rate Setting Settings</p>
+                            <p className="font-semibold text-foreground">Rate Settings</p>
                             <p className="text-xs text-muted-foreground">Per-user quick settings from mobile Collection tab</p>
                         </div>
                     </div>
@@ -339,7 +340,7 @@ export function CollectionFarmersPage() {
                                                 {f.defaultMilk || 'buffalo'}
                                             </span>
                                         </td>
-                                        <td className="px-4 py-3 text-sm capitalize">{f.priceBasis || 'rate'}</td>
+                                        <td className="px-4 py-3 text-sm capitalize">{collectionRateBasis(f.priceBasis)}</td>
                                         <td className="px-4 py-3 text-center">
                                             {(f.showRateSetting ?? f.showRateChart) ? (
                                                 <span className="px-2 py-1 rounded-full text-xs font-medium bg-primary/15 text-primary">Yes</span>

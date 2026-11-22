@@ -650,9 +650,11 @@ export default function RegisterScreen() {
                 const payload = collections.length || hasSnapshots
                     ? buildJointCollectionPaymentSlipPayload(p, collections, printSettings)
                     : buildRegisterPaymentSlipPayload(p, printSettings);
-                await printText(payload);
+                const printed = await printText(payload);
+                if (!printed) showAlert('Print failed', 'Check the Bluetooth printer connection and try again.');
             } catch (e) {
                 console.error('Direct print error:', e);
+                showAlert('Print failed', 'Check the Bluetooth printer connection and try again.');
             }
             return;
         }
@@ -1442,18 +1444,20 @@ export default function RegisterScreen() {
         });
         payload += fmtLeft(tAdv.advancesReport, { bold: true });
         payload += twoCol(`${tAdv.records}:`, String(advances.length));
+        if (advancesTotalCount > advances.length) payload += fmtLeft(`Showing ${advances.length} of ${advancesTotalCount} records`);
         payload += fmtLine();
         advances.forEach((item) => {
-            payload += twoCol(`${item.farmer?.code || '-'} ${item.farmer?.name || '-'}`, `Rs ${Number(item.amount || 0).toFixed(0)}`);
+            payload += twoCol(`${item.farmer?.code || '-'} ${item.farmer?.name || '-'}`, `Rs ${Number(item.amount || 0).toFixed(2)}`);
             payload += twoCol(formatDateDDMMYYYY(item.date), item.status || '-');
             if (item.note) payload += fmtLeft(`${tAdv.note}: ${item.note}`);
             payload += fmtLine();
         });
-        payload += twoCol(`${tAdv.total}:`, `Rs ${advances.reduce((sum, item) => sum + Number(item.amount || 0), 0).toFixed(0)}`, { bold: true });
+        payload += twoCol(`${tAdv.total} (shown):`, `Rs ${advances.reduce((sum, item) => sum + Number(item.amount || 0), 0).toFixed(2)}`, { bold: true });
         payload += brandedFooter(printSettings?.extraInfo?.trim());
 
         try {
-            await printText(payload);
+            const printed = await printText(payload);
+            if (!printed) showAlert('Print failed', 'Check the Bluetooth printer connection and try again.');
         } catch (e) {
             if (RNPlatform.OS === 'android') ToastAndroid.show('Print failed', ToastAndroid.SHORT);
         }

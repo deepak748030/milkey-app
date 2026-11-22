@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react'
+import { canEditCollection } from '../lib/adminFinancial'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import {
     Search,
     Filter,
@@ -39,6 +40,8 @@ function SkeletonRow() {
 export function Purchase() {
     const [collections, setCollections] = useState<AdminMilkCollection[]>([])
     const [loading, setLoading] = useState(true)
+    const [loadError, setLoadError] = useState('')
+    const requestVersion = useRef(0)
     const [search, setSearch] = useState('')
     const [shift, setShift] = useState('all')
     const [isPaid, setIsPaid] = useState('all')
@@ -73,6 +76,8 @@ export function Purchase() {
     }, [])
 
     const fetchCollections = useCallback(async () => {
+        const version = ++requestVersion.current
+        setLoadError('')
         setLoading(true)
         try {
             const response = await getAdminMilkCollections({
@@ -85,15 +90,20 @@ export function Purchase() {
                 endDate: endDate || undefined,
                 userId: userId || undefined
             })
+            if (version !== requestVersion.current) return
+            if (!response.success) throw new Error(response.message || 'Request failed')
             if (response.success) {
                 setCollections(response.response.collections)
                 setPagination(response.response.pagination)
                 setTotals(response.response.totals)
             }
         } catch (error) {
+            if (version !== requestVersion.current) return
+            setCollections([])
+            setLoadError('Could not load collection entries. Please retry.')
             console.error('Failed to fetch collections:', error)
         } finally {
-            setLoading(false)
+            if (version === requestVersion.current) setLoading(false)
         }
     }, [page, search, shift, isPaid, startDate, endDate, userId])
 
@@ -105,10 +115,11 @@ export function Purchase() {
         const timer = setTimeout(() => {
             fetchCollections()
         }, 300)
-        return () => clearTimeout(timer)
+        return () => { clearTimeout(timer); ++requestVersion.current }
     }, [fetchCollections])
 
     const handleEdit = (collection: AdminMilkCollection) => {
+        if (!canEditCollection(collection)) return
         setSelectedCollection(collection)
         setEditForm({
             quantity: String(collection.quantity),
@@ -122,7 +133,7 @@ export function Purchase() {
     }
 
     const handleSave = async () => {
-        if (!selectedCollection) return
+        if (!selectedCollection || !canEditCollection(selectedCollection)) return
         setActionLoading(true)
         try {
             const response = await updateAdminMilkCollection(selectedCollection._id, {
@@ -130,7 +141,6 @@ export function Purchase() {
                 fat: editForm.fat ? parseFloat(editForm.fat) : undefined,
                 snf: editForm.snf ? parseFloat(editForm.snf) : undefined,
                 rate: parseFloat(editForm.rate),
-                isPaid: editForm.isPaid,
                 notes: editForm.notes
             })
             if (response.success) {
@@ -144,11 +154,12 @@ export function Purchase() {
         }
     }
 
-    const handleDelete = async (id: string) => {
+    const handleDelete = async (collection: AdminMilkCollection) => {
+        if (!canEditCollection(collection)) return
         if (!confirm('Are you sure you want to delete this collection?')) return
         setActionLoading(true)
         try {
-            const response = await deleteAdminMilkCollection(id)
+            const response = await deleteAdminMilkCollection(collection._id)
             if (response.success) {
                 fetchCollections()
             }
@@ -195,21 +206,22 @@ export function Purchase() {
             </div>
 
             {/* Stats Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+            {!loadError && !loading && <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
                 <div className="bg-card rounded-lg border border-border p-3 sm:p-4">
                     <p className="text-xs sm:text-sm text-muted-foreground">Total Records</p>
                     <p className="text-xl sm:text-2xl font-bold">{pagination.total}</p>
                 </div>
                 <div className="bg-card rounded-lg border border-border p-3 sm:p-4">
                     <p className="text-xs sm:text-sm text-muted-foreground">Total Quantity</p>
-                    <p className="text-xl sm:text-2xl font-bold text-primary">{totals.quantity.toFixed(2)} L</p>
+                    <p className="text-xl sm:text-2xl font-bold text-primary">{userId ? 'Unavailable for selected owner' : `${totals.quantity.toFixed(2)} L`}</p>
                 </div>
                 <div className="bg-card rounded-lg border border-border p-3 sm:p-4">
                     <p className="text-xs sm:text-sm text-muted-foreground">Total Amount</p>
-                    <p className="text-xl sm:text-2xl font-bold text-green-600">₹{totals.amount.toFixed(2)}</p>
+                    <p className="text-xl sm:text-2xl font-bold text-green-600">{userId ? 'Unavailable for selected owner' : `₹${totals.amount.toFixed(2)}`}</p>
                 </div>
-            </div>
+            </div>}
 
+            {loadError && <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">{loadError} <button className="underline" onClick={() => void fetchCollections()}>Retry</button></div>}
             {/* Filters */}
             <div className="bg-card rounded-lg border border-border p-4 space-y-4">
                 <div className="flex items-center justify-between">
@@ -229,7 +241,7 @@ export function Purchase() {
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                         <input
                             type="text"
-                            placeholder="Search by code or name..."
+                            placeholder="Search by farmer code..."
                             value={search}
                             onChange={(e) => { setSearch(e.target.value); setPage(1) }}
                             className="w-full pl-10 pr-4 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
@@ -278,6 +290,7 @@ export function Purchase() {
                 </div>
             </div>
 
+            <p className="text-sm text-muted-foreground">Paid entries and bonus entries are read-only in admin; settlement status is managed by the app.</p>
             {/* Mobile Cards */}
             <div className="md:hidden space-y-3">
                 {loading ? (
@@ -295,7 +308,7 @@ export function Purchase() {
                             </div>
                         </div>
                     ))
-                ) : collections.length === 0 ? (
+                ) : loadError ? null : collections.length === 0 ? (
                     <div className="bg-card border border-border rounded-lg p-8 text-center">
                         <Milk className="w-10 h-10 mx-auto text-muted-foreground/50 mb-2" />
                         <p className="text-sm text-muted-foreground">No collections found</p>
@@ -327,6 +340,7 @@ export function Purchase() {
                                     <p className="font-semibold text-green-600">₹{collection.amount?.toFixed(2)}</p>
                                 </div>
                             </div>
+                            <p className="text-xs text-muted-foreground mb-2">Bonus: {collection.bonusAmount == null ? 'Not recorded' : `₹${collection.bonusAmount.toFixed(2)}`}</p>
                             <div className="flex items-center justify-between pt-2 border-t border-border">
                                 <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${collection.isPaid
                                     ? 'bg-green-500/20 text-green-700 dark:text-green-300'
@@ -335,10 +349,10 @@ export function Purchase() {
                                     {collection.isPaid ? 'Paid' : 'Unpaid'}
                                 </span>
                                 <div className="flex items-center gap-1">
-                                    <button onClick={() => handleEdit(collection)} className="p-2 hover:bg-muted rounded-lg transition-colors">
+                                    <button onClick={() => handleEdit(collection)} disabled={!canEditCollection(collection)} title={canEditCollection(collection) ? "Edit" : "Paid or bonus entries are read-only"} className="p-2 hover:bg-muted rounded-lg transition-colors">
                                         <Edit2 className="w-4 h-4 text-muted-foreground" />
                                     </button>
-                                    <button onClick={() => handleDelete(collection._id)} disabled={actionLoading} className="p-2 hover:bg-destructive/10 rounded-lg transition-colors">
+                                    <button onClick={() => handleDelete(collection)} title={canEditCollection(collection) ? "Delete" : "Paid or bonus entries are read-only"} disabled={actionLoading || !canEditCollection(collection)} className="p-2 hover:bg-destructive/10 rounded-lg transition-colors">
                                         <Trash2 className="w-4 h-4 text-destructive" />
                                     </button>
                                 </div>
@@ -364,6 +378,7 @@ export function Purchase() {
                                 <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Qty (L)</th>
                                 <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Rate</th>
                                 <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Amount</th>
+                                <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Bonus</th>
                                 <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Paid</th>
                                 <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Actions</th>
                             </tr>
@@ -371,7 +386,7 @@ export function Purchase() {
                         <tbody className="divide-y divide-border">
                             {loading ? (
                                 Array.from({ length: 5 }).map((_, i) => <SkeletonRow key={i} />)
-                            ) : collections.length === 0 ? (
+                            ) : loadError ? null : collections.length === 0 ? (
                                 <tr>
                                     <td colSpan={12} className="px-4 py-12 text-center text-muted-foreground">
                                         <Milk className="w-12 h-12 mx-auto mb-2 opacity-50" />
@@ -407,6 +422,7 @@ export function Purchase() {
                                         <td className="px-4 py-3 text-sm font-medium">{collection.quantity}</td>
                                         <td className="px-4 py-3 text-sm">₹{collection.rate}</td>
                                         <td className="px-4 py-3 text-sm font-semibold text-green-600">₹{collection.amount?.toFixed(2)}</td>
+                                        <td className="px-4 py-3 text-sm">{collection.bonusAmount == null ? 'Not recorded' : `₹${collection.bonusAmount.toFixed(2)}`}</td>
                                         <td className="px-4 py-3">
                                             <span className={`px-2 py-1 rounded-full text-xs font-medium ${collection.isPaid
                                                 ? 'bg-green-500/20 text-green-700 dark:text-green-300'
@@ -418,17 +434,15 @@ export function Purchase() {
                                         <td className="px-4 py-3">
                                             <div className="flex items-center gap-2">
                                                 <button
-                                                    onClick={() => handleEdit(collection)}
+                                                    onClick={() => handleEdit(collection)} disabled={!canEditCollection(collection)} title={canEditCollection(collection) ? "Edit" : "Paid or bonus entries are read-only"}
                                                     className="p-2 hover:bg-muted rounded-lg transition-colors"
-                                                    title="Edit"
                                                 >
                                                     <Edit2 className="w-4 h-4" />
                                                 </button>
                                                 <button
-                                                    onClick={() => handleDelete(collection._id)}
+                                                    onClick={() => handleDelete(collection)} title={canEditCollection(collection) ? "Delete" : "Paid or bonus entries are read-only"}
                                                     className="p-2 hover:bg-destructive/10 text-destructive rounded-lg transition-colors"
-                                                    title="Delete"
-                                                    disabled={actionLoading}
+                                                    disabled={actionLoading || !canEditCollection(collection)}
                                                 >
                                                     <Trash2 className="w-4 h-4" />
                                                 </button>
@@ -510,16 +524,6 @@ export function Purchase() {
                                     rows={2}
                                     className="w-full px-4 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary"
                                 />
-                            </div>
-                            <div className="flex items-center gap-2">
-                                <input
-                                    type="checkbox"
-                                    id="isPaid"
-                                    checked={editForm.isPaid}
-                                    onChange={(e) => setEditForm({ ...editForm, isPaid: e.target.checked })}
-                                    className="w-4 h-4 rounded border-border"
-                                />
-                                <label htmlFor="isPaid" className="text-sm font-medium">Mark as Paid</label>
                             </div>
                             <div className="bg-muted/30 rounded-lg p-3">
                                 <p className="text-sm text-muted-foreground">Calculated Amount</p>

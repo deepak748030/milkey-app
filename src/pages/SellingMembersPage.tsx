@@ -257,8 +257,8 @@ export function SellingMembersPage() {
                                 </div>
                                 <span className={cn(
                                     'font-medium text-sm',
-                                    (member.sellingPaymentBalance || 0) > 0 ? 'text-destructive' :
-                                        (member.sellingPaymentBalance || 0) < 0 ? 'text-success' : 'text-foreground'
+                                    (member.sellingPaymentBalance || 0) > 0 ? 'text-success' :
+                                        (member.sellingPaymentBalance || 0) < 0 ? 'text-destructive' : 'text-foreground'
                                 )}>
                                     {formatCurrency(member.sellingPaymentBalance || 0)}
                                 </span>
@@ -372,8 +372,8 @@ export function SellingMembersPage() {
                                         <td className="px-4 py-3 text-right">
                                             <span className={cn(
                                                 'font-medium',
-                                                (member.sellingPaymentBalance || 0) > 0 ? 'text-destructive' :
-                                                    (member.sellingPaymentBalance || 0) < 0 ? 'text-success' : 'text-foreground'
+                                                (member.sellingPaymentBalance || 0) > 0 ? 'text-success' :
+                                                    (member.sellingPaymentBalance || 0) < 0 ? 'text-destructive' : 'text-foreground'
                                             )}>
                                                 {formatCurrency(member.sellingPaymentBalance || 0)}
                                             </span>

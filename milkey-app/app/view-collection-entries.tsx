@@ -11,6 +11,7 @@ import { getAuthToken } from '@/lib/authStore';
 import { TZ_OFFSET_MINUTES } from '@/lib/purchaseConstants';
 import { getSlipLabels, getThermalSlipLabels } from '@/lib/printTranslations';
 import { useBluetoothPrinter } from '@/hooks/useBluetoothPrinter';
+import { left as fmtLeft, twoCol } from '@/lib/printFormat';
 import { SuccessModal } from '@/components/SuccessModal';
 import SettlementEntriesPage from '@/components/collection/SettlementEntriesPage';
 
@@ -138,18 +139,18 @@ function UnpaidCollectionEntriesScreen() {
         const dObj = new Date(entry.date);
         const dStr = `${String(dObj.getDate()).padStart(2, '0')}-${String(dObj.getMonth() + 1).padStart(2, '0')}-${String(dObj.getFullYear()).slice(-2)}`;
         let payload = '';
-        payload += `[L]${t.code} : ${entry.farmerCode || '-'}\n`;
-        payload += `[L]${t.name} : ${entry.purchaseFarmer?.name || farmerName}\n`;
-        payload += `[L]${t.date} : ${dStr}[R]${t.shift} : ${entry.shift === 'morning' ? t.morningShort : t.eveningShort}\n`;
-        payload += `[L]${t.fat} : ${(entry.fat || 0).toFixed(1)}[R]${t.snf} : ${((entry as any).snf || 0).toFixed(1)}\n`;
-        payload += `[L]${t.qty} : ${Number(entry.quantity).toFixed(2)}[R]${t.rate} : ${Number(entry.rate).toFixed(1)}\n`;
+        payload += fmtLeft(`${t.code} : ${entry.farmerCode || '-'}`);
+        payload += fmtLeft(`${t.name} : ${entry.purchaseFarmer?.name || farmerName}`);
+        payload += twoCol(`${t.date} : ${dStr}`, `${t.shift} : ${entry.shift === 'morning' ? t.morningShort : t.eveningShort}`);
+        payload += twoCol(`${t.fat} : ${(entry.fat || 0).toFixed(1)}`, `${t.snf} : ${((entry as any).snf || 0).toFixed(1)}`);
+        payload += twoCol(`${t.qty} : ${Number(entry.quantity).toFixed(2)}`, `${t.rate} : ${Number(entry.rate).toFixed(1)}`);
         const bonus = Number((entry as any).bonusAmount) || 0;
         if (bonus > 0) {
             const bType = (entry as any).bonusType;
             const bRate = Number((entry as any).bonusRate) || 0;
-            payload += `[L]Bonus : ${bType === 'percent' ? `${bRate}%` : bRate}[R]+${bonus.toFixed(2)}\n`;
+            payload += twoCol(`Bonus : ${bType === 'percent' ? `${bRate}%` : bRate}`, `+${bonus.toFixed(2)}`);
         }
-        payload += `[L]${t.amount} : ${Number(entry.amount).toFixed(2)}\n`;
+        payload += twoCol(`${t.amount} :`, Number(entry.amount).toFixed(2));
         return payload;
     }, [farmerName]);
 
