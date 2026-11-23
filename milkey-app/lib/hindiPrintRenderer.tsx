@@ -23,6 +23,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform, View, Text, PixelRatio } from 'react-native';
 import ViewShot from 'react-native-view-shot';
+import { expandCompactPrintRows } from './compactPrint';
 
 // 58mm @ 203dpi ≈ 384 dots, 80mm @ 203dpi ≈ 576 dots.
 const WIDTH_DOTS_58 = 384;
@@ -40,6 +41,8 @@ interface RenderJob {
     bold: boolean;
     big: boolean;
     widthDots: number;
+    /** Small monospace bitmap for compact, multi-column payment rows. */
+    compact?: boolean;
     /** Optional right-side text for two-column rows (`[L]a[R]b`). */
     rightText?: string;
     rightBold?: boolean;
@@ -85,10 +88,20 @@ export async function preprocessPayloadForDevanagari(
     payload: string,
     widthMM: 58 | 80,
 ): Promise<string> {
+    const widthDots = widthMM === 80 ? WIDTH_DOTS_80 : WIDTH_DOTS_58;
+    // The payment table needs more than 32 native characters on 58mm paper.
+    // Expand compact rows even for English slips; if capture is unavailable,
+    // the row's complete labelled fallback is printed instead.
+    payload = await expandCompactPrintRows(payload, async (text, bold) => {
+        if (Platform.OS === 'web') throw new Error('Bitmap capture unavailable');
+        return enqueue({
+            key: JSON.stringify({ compact: true, text, bold, widthDots }),
+            text, align: 'L', bold, big: false, widthDots, compact: true,
+        });
+    });
     if (!DEVANAGARI_RE.test(payload)) return payload;
     if (Platform.OS === 'web') return payload;
 
-    const widthDots = widthMM === 80 ? WIDTH_DOTS_80 : WIDTH_DOTS_58;
     const lines = payload.split('\n');
     const out: string[] = [];
 
@@ -252,7 +265,9 @@ function HindiLineCanvas({ job }: { job: RenderJob }) {
     const widthDip = job.widthDots / pr;
     // Font sizes are in DIPs too — pick values that look right at the
     // resulting pixel size on a 58mm receipt.
-    const fontSize = job.big ? 32 / pr : 26 / pr;
+    // 13 physical pixels in a monospace font fit a 42-character row within
+    // 384 dots, including margins; normal Hindi line sizing is unchanged.
+    const fontSize = job.compact ? 13 / pr : job.big ? 32 / pr : 26 / pr;
     const fontWeight = job.bold ? '700' : '400';
     const justifyContent =
         job.rightText !== undefined
@@ -276,10 +291,12 @@ function HindiLineCanvas({ job }: { job: RenderJob }) {
             }}
         >
             <Text
+                allowFontScaling={job.compact ? false : undefined}
                 style={{
                     color: '#000000',
                     fontSize,
                     fontWeight,
+                    ...(job.compact ? { fontFamily: 'monospace' } : {}),
                     includeFontPadding: false,
                     flexShrink: 1,
                 }}

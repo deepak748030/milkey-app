@@ -32,9 +32,19 @@ function printedWidth(line) {
     if (columns.length === 2) return Math.max(16, columns[0].length) + columns[1].length;
     return columns.reduce((n, c) => n + Math.max(10, c.length), 0);
 }
+function compactRows(payload) {
+    return [...payload.matchAll(/\[L\]<compact>([^<]*)<\/compact>/g)].map(match => JSON.parse(decodeURIComponent(match[1])));
+}
 function checkWidths(payload) {
     for (const line of payload.split('\n').filter(Boolean)) {
-        assert.ok(printedWidth(line) <= 32, `overflow ${printedWidth(line)}: ${JSON.stringify(line)}`);
+        const compact = /^\[L\]<compact>([^<]*)<\/compact>$/.exec(line);
+        if (compact) {
+            const row = JSON.parse(decodeURIComponent(compact[1]));
+            assert.ok(row.text.length <= 42, `compact overflow: ${row.text}`);
+            checkWidths(row.fallback);
+        } else {
+            assert.ok(printedWidth(line) <= 32, `overflow ${printedWidth(line)}: ${JSON.stringify(line)}`);
+        }
     }
 }
 
@@ -78,23 +88,24 @@ test('joint settlement slip fits 58mm and prints the saved payment values', () =
     const rows = [{date:payment.date,shift:'evening',quantity:5,fat:0,snf:0,rate:60,amount:300}, {date:payment.date,shift:'morning',quantity:6.5,fat:0,snf:0,rate:60,amount:390}];
     const payload = builders.buildJointCollectionPaymentSlipPayload(payment, rows, {dairyName:'Madhusudan',address:'Jhalmuri',mobileNumber:'7489301982'});
     checkWidths(payload);
-    assert.match(payload, /Date\/S\s+Qty\s+FAT\s+SNF\s+Rate\s+Amt/);
-    assert.match(payload, /23\/11-E\s+5\.0\s+0\.0\s+0\.0\s+60\.0\s+300\.0/);
+    const compact = compactRows(payload);
+    assert.match(compact[0].text, /Date\/S\s+Qty\s+FAT\s+SNF\s+Rate\s+Bonus\s+Amount/);
+    assert.match(compact[1].text, /23\/11-E\s+5\.0\s+0\.0\s+0\.0\s+60\.0\s+300\.00/);
+    assert.match(compact[2].text, /23\/11-M\s+6\.5\s+0\.0\s+0\.0\s+60\.0\s+390\.00/);
     const divider = '[L]' + '.'.repeat(32) + '\n';
-    assert.ok(payload.includes('[L]Address :  Jhalmuri\n' + divider + '[C]<b>: Milk Entries :</b>\n[L]<b>Date/S'));
-    assert.match(payload, /Amt *<\/b>\n\[L\]23\/11-E/);
-    assert.match(payload, /23\/11-M[^\n]*\n\[L\]11\.50\[C\]60\[R\]690\n/);
+    assert.ok(payload.includes('[L]Address :  Jhalmuri\n' + divider + '[C]<b>: Milk Entries :</b>\n[L]<compact>'));
+    assert.ok(payload.includes('</compact>\n\n[L]11.50 L[C]60[R]690\n'));
     assert.doesNotMatch(payload, /Total Qty|Average Rate|Total Amount/);
-    assert.ok(payload.includes('[L]<b>Closing Bal :</b>[R]<b>-900.00</b>\n' + divider));
-    assert.match(payload, /690 \+ 53 = 743/); assert.match(payload, /-400\.00/); assert.match(payload, /-900\.00/);
+    assert.ok(payload.includes('[L]<b>Closing Bal :</b>[R]<b>-900</b>\n' + divider));
+    assert.match(payload, /690 \+ 53 = 743/); assert.match(payload, /-400/); assert.match(payload, /-900/);
     assert.equal(payment.netPayable, -400); assert.equal(rows[0].amount, 300);
 });
 
 test('legacy payment display fallback remains unchanged', () => {
     const p = { farmer:{name:'A'},date:'2026-11-23',entriesAmount:10,extraMilkAmount:0,totalMilkAmount:10,totalAdvanceDeduction:0,settledAdvances:[{amount:7}],previousBalance:20,netPayable:0,amount:0,closingBalance:0 };
     const payload = builders.buildJointCollectionPaymentSlipPayload(p, [], {});
-    assert.match(payload, /Advance \/ Product :\[R\]7\.00/);
-    assert.match(payload, /Total Payable :\[R\]23\.00/);
+    assert.match(payload, /Advance \/ Product :\[R\]7\n/);
+    assert.match(payload, /Total Payable :\[R\]23\n/);
     checkWidths(payload);
 });
 
@@ -102,7 +113,7 @@ test('joint summary keeps fractional totals and safely labels oversized totals',
     const p = {farmer:{name:'A'},date:'2026-11-23',totalMilkAmount:0};
     const row = {date:p.date,shift:'morning',quantity:2,rate:10.25,amount:20.5};
     const normal = builders.buildJointCollectionPaymentSlipPayload(p, [row], {});
-    assert.match(normal, /\[L\]2\.00\[C\]10\.25\[R\]20\.50/);
+    assert.match(normal, /\[L\]2\.00 L\[C\]10\.25\[R\]20\.50/);
     const large = builders.buildJointCollectionPaymentSlipPayload(p, [{...row, amount:12345678901.25}], {});
     assert.match(large, /Total Amount :\[R\]12345678901\.25/);
     checkWidths(large);
@@ -157,8 +168,9 @@ test('receipt sections have intentional gaps while adjacent item rows stay evenl
         {date:p.date,shift:'morning',quantity:5,rate:10,amount:50},
     ];
     const payload = builders.buildJointCollectionPaymentSlipPayload(p, rows, {});
-    assert.match(payload, /23\/11-E[^\n]*\n\[L\]23\/11-M/);
-    assert.match(payload, /23\/11-M[^\n]*\n\[L\]10\.00\[C\]10\[R\]100\n\n\[L\]\.\.+\n\[C\]<b>Payment Slip/);
+    assert.match(compactRows(payload)[1].text, /23\/11-E/);
+    assert.match(compactRows(payload)[2].text, /23\/11-M/);
+    assert.match(payload, /<\/compact>\n\n\[L\]10\.00 L\[C\]10\[R\]100\n\[L\]\.\.+\n\[C\]<b>Payment Slip/);
     checkWidths(payload);
 });
 
