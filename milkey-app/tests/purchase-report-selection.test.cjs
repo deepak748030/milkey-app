@@ -9,7 +9,11 @@ const output = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.R
 const React = { createElement: (type, props, ...children) => ({ type, props: props || {}, children }), Fragment: 'Fragment' };
 const mocks = new Proxy({}, { get: (_, key) => key });
 const mod = { exports: {} };
-vm.runInNewContext(output, { module: mod, exports: mod.exports, require: name => name === 'react' ? React : mocks, Object, Number, String });
+const summary = {exports:{}};
+const summarySource = fs.readFileSync(path.join(__dirname, '../lib/purchaseReportSummary.ts'), 'utf8');
+const summaryJs = ts.transpileModule(summarySource, {compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
+vm.runInNewContext(summaryJs, {module:summary, exports:summary.exports, Number, Intl});
+vm.runInNewContext(output, { module: mod, exports: mod.exports, require: name => name === 'react' ? React : name === '@/lib/purchaseReportSummary' ? summary.exports : mocks, Object, Number, String });
 const styles = new Proxy({}, { get: (_, key) => key });
 const farmer = { _id: 'farmer-id-11', code: '11', name: 'Prem Singh' };
 const allNodes = node => !node || typeof node !== 'object' ? [] : [node, ...(node.children || []).flat(Infinity).flatMap(allNodes)];
@@ -19,7 +23,7 @@ function render(patch = {}) {
     const ctx = { s: styles, colors: { primary: 'green', card: 'white', border: 'gray', foreground: 'black' },
         t: { common: { code: 'Code', milk: 'Milk', fat: 'Fat', snf: 'SNF', rate: 'Rate', amount: 'Amount', total: 'Total' }, purchase: { milk: 'Milk', fat: 'Fat', snf: 'SNF', amt: 'Amount' } },
         reportStartDate: '2026-11-11', reportEndDate: '2026-11-20', reportFarmerFilter: '', reportLoading: false,
-        reportCollections: [row], filteredReportCollections: [row], filteredReportTotals: { quantity: 5, amount: 220 }, reportTotalCount: 1,
+        reportCollections: [row], filteredReportCollections: [row], filteredReportTotals: { quantity: 5, amount: 220 }, filteredReportBonus: 0, reportTotalCount: 1,
         reportFarmers: [farmer], reportFarmerCodeSearch: '11', showReportFarmerModal: true,
         setSelectedReportFarmer: value => calls.push(value), setReportFarmerCodeSearch() {}, setShowReportFarmerModal() {},
         formatDateStr: value => value, ...patch };

@@ -32,6 +32,7 @@ import { buildSellingPaymentSlipPayload, buildMembersListPayload } from '@/lib/s
 import { formatSellingAdvance } from '@/lib/sellingPayment';
 import { useFocusEffect } from 'expo-router';
 import { brandedHeaderHtml, brandedFooterHtml, brandedHeader, brandedFooter, twoCol, threeCol, line as fmtLine, left as fmtLeft, center as fmtCenter, feed } from '@/lib/printFormat';
+import { sellingBalanceReportRow } from '@/lib/sellingBalanceReportPrint';
 import { getThermalSlipLabels } from '@/lib/printTranslations';
 
 type TabType = SellingTab;
@@ -1390,9 +1391,7 @@ export default function SellingScreen() {
         if (selectedReportMember) payload += fmtLeft(`${tBal.member}: ${selectedReportMember.name}`);
         payload += fmtLine();
         membersToShow.forEach((member, index) => {
-            const balance = Number(member.totalBalance || 0);
-            payload += fmtLeft(`${index + 1}. ${member.name}`);
-            payload += twoCol(`${tBal.balance}:`, `${balance < 0 ? '-' : balance > 0 ? '+' : ''}Rs ${Math.abs(balance).toFixed(0)}`);
+            payload += sellingBalanceReportRow(index, member.name, member.totalBalance);
         });
         payload += fmtLine();
         payload += twoCol(`${tBal.totalMembers}:`, String(membersToShow.length));
