@@ -21,8 +21,10 @@ import {
 } from '@/lib/milkeyApi';
 import * as ExpoPrint from 'expo-print';
 import { useBluetoothPrinter } from '@/hooks/useBluetoothPrinter';
-import { brandedFooter, brandedHeader, brandedHeaderHtml, brandedFooterHtml, center as fmtCenter, left as fmtLeft, twoCol, threeCol, line as fmtLine, doubleLine, feed, buildReceiptPayload } from '@/lib/printFormat';
-import { thermalTableRow, thermalNumber } from '@/lib/thermalTable';
+import { brandedFooter, brandedHeader, brandedHeaderHtml, brandedFooterHtml, center as fmtCenter, left as fmtLeft, twoCol, line as fmtLine, doubleLine, feed, buildReceiptPayload } from '@/lib/printFormat';
+import { buildPurchaseMilkSlipPayload } from '@/lib/purchaseMilkSlip';
+import { buildPurchaseFullSummaryHeading, buildPurchaseShortSummaryHeading } from '@/lib/purchaseSummaryPrint';
+import { purchaseSummaryValues, purchaseSummaryWidths, purchaseSummaryHeader, purchaseSummaryLegend, purchaseSummaryRow, collectionReportValues, collectionReportWidths, collectionReportHeader, collectionReportLegend, collectionReportRow } from '@/lib/purchaseFullSummaryTable';
 import { getSlipLabels, getThermalSlipLabels } from '@/lib/printTranslations';
 import * as Sharing from 'expo-sharing';
 import { SuccessModal } from '@/components/SuccessModal';
@@ -54,6 +56,7 @@ const TAB_ORDER = TAB_ORDERS.purchase as unknown as TabType[];
 // 18:30Z of the previous day for IST) or as date strings never matched the query and
 // silently went missing from the Collection tab.
 import { TZ_OFFSET_MINUTES, COLLECTIONS_PAGE_SIZE, REPORT_PAGE_SIZE, REPORT_MAX_ROWS } from '@/lib/purchaseConstants';
+import { resolveReportBonus } from '@/lib/purchaseReportSummary';
 
 export default function PurchaseScreen() {
     const { colors, isDark } = useTheme();
@@ -152,6 +155,7 @@ export default function PurchaseScreen() {
     const [reportCollections, setReportCollections] = useState<MilkCollection[]>([]);
     const [reportLoading, setReportLoading] = useState(false);
     const [reportTotals, setReportTotals] = useState({ quantity: 0, amount: 0 });
+    const [reportBonus, setReportBonus] = useState<number | null>(null);
     const [reportTotalCount, setReportTotalCount] = useState(0);
     const [reportError, setReportError] = useState('');
     const [selectedReportFarmer, setSelectedReportFarmer] = useState<PurchaseFarmer | null>(null);
@@ -318,13 +322,15 @@ export default function PurchaseScreen() {
         setReportError('');
         setReportCollections([]);
         setReportTotals({ quantity: 0, amount: 0 });
+        setReportBonus(null);
         setReportTotalCount(0);
         try {
             // Load the range across pages (the old single request was capped at 500
             // rows, newest first — so older entries of the range never came).
             let rows: MilkCollection[] = [];
-            let totals = { quantity: 0, amount: 0 };
-            let totalCount = 0;
+            let totals: { quantity: number; amount: number; bonusAmount?: number } = { quantity: 0, amount: 0 };
+            let totalCount: number | null = null;
+            let reachedEnd = false;
             for (let page = 1; rows.length < REPORT_MAX_ROWS; page++) {
                 const res = await milkCollectionsApi.getAll({
                     startDate: reportStartDate,
@@ -339,13 +345,14 @@ export default function PurchaseScreen() {
                 const data = res.response.data || [];
                 rows = rows.concat(data);
                 totals = res.response.totals || totals;
-                totalCount = res.response.count ?? rows.length;
-                if (data.length < REPORT_PAGE_SIZE) break;
+                totalCount = res.response.count ?? null;
+                if (data.length < REPORT_PAGE_SIZE) { reachedEnd = true; break; }
             }
             if (requestId !== reportRequestIdRef.current) return;
             setReportCollections(rows);
             setReportTotals(totals);
-            setReportTotalCount(totalCount);
+            setReportBonus(resolveReportBonus(totals.bonusAmount, rows, (totalCount !== null ? rows.length >= totalCount : reachedEnd)));
+            setReportTotalCount(totalCount ?? rows.length);
             setReportLoadedKey(reportKey);
         } catch (error) {
             if (requestId === reportRequestIdRef.current) {
@@ -386,7 +393,7 @@ export default function PurchaseScreen() {
         if (reportStartDate && reportEndDate) void fetchReportData();
         else {
             ++reportRequestIdRef.current;
-            setReportCollections([]); setReportTotals({ quantity: 0, amount: 0 }); setReportTotalCount(0); setReportLoading(false); setReportError('');
+            setReportCollections([]); setReportTotals({ quantity: 0, amount: 0 }); setReportBonus(null); setReportTotalCount(0); setReportLoading(false); setReportError('');
         }
         return () => { ++reportRequestIdRef.current; };
     }, [reportStartDate, reportEndDate, fetchReportData]);
@@ -678,28 +685,10 @@ export default function PurchaseScreen() {
         return brandedFooter(printSettings?.extraInfo?.trim(), undefined, lineCommand || '');
     }, [printSettings]);
 
-    const buildMilkSlipPayload = useCallback((entry: MilkCollection) => {
-        const t = getThermalSlipLabels();
-        const dObj = new Date(entry.date);
-        const dStr = `${String(dObj.getDate()).padStart(2, '0')}-${String(dObj.getMonth() + 1).padStart(2, '0')}-${String(dObj.getFullYear()).slice(-2)}`;
-        let payload = receiptHeader();
-        payload += fmtLeft(`${t.code} : ${entry.farmerCode || '-'}`);
-        payload += fmtLeft(`${t.name} : ${entry.purchaseFarmer?.name || '-'}`);
-        payload += twoCol(`${t.date} : ${dStr}`, `${t.shift} : ${entry.shift === 'morning' ? t.morningShort : t.eveningShort}`);
-        payload += twoCol(`${t.fat} : ${(entry.fat || 0).toFixed(1)}`, `${t.snf} : ${((entry as any).snf || 0).toFixed(1)}`);
-        payload += twoCol(`${t.qty} : ${Number(entry.quantity).toFixed(2)}`, `${t.rate} : ${Number(entry.rate).toFixed(1)}`);
-        // Bonus lines only when this entry actually carries a bonus
-        const entryBonus = Number((entry as any).bonusAmount) || 0;
-        if (entryBonus > 0) {
-            const eType = (entry as any).bonusType;
-            const eRate = Number((entry as any).bonusRate) || 0;
-            const rateLabel = eType === 'percent' ? `${eRate}%` : `${eRate}`;
-            payload += twoCol(`Bonus : ${rateLabel}`, `+${entryBonus.toFixed(2)}`);
-        }
-        payload += twoCol(`${t.amount} :`, Number(entry.amount).toFixed(2));
-        payload += receiptFooter();
-        return payload;
-    }, [receiptHeader, receiptFooter]);
+    const buildMilkSlipPayload = useCallback(
+        (entry: MilkCollection) => buildPurchaseMilkSlipPayload(entry, printSettings),
+        [printSettings],
+    );
 
     const handleSaveEntry = useCallback(async () => {
         if (saving) return;
@@ -893,6 +882,7 @@ export default function PurchaseScreen() {
     const reportIsCurrent = reportLoadedKey === reportKey;
     const filteredReportCollections = reportIsCurrent ? reportCollections : [];
     const filteredReportTotals = reportIsCurrent ? reportTotals : { quantity: 0, amount: 0 };
+    const filteredReportBonus = reportIsCurrent && !reportLoading && !reportError ? reportBonus : null;
     const reportPending = !!reportStartDate && !!reportEndDate && (reportLoading || !reportIsCurrent);
 
     // Handle print button press - show type selection popup
@@ -936,7 +926,7 @@ export default function PurchaseScreen() {
                 payload += fmtLeft(`${tFull.name} : ${farmerForHeader.name}`);
             }
         } else {
-            payload += threeCol(formatDateStr(`${entryDate.getFullYear()}-${String(entryDate.getMonth() + 1).padStart(2, '0')}-${String(entryDate.getDate()).padStart(2, '0')}`), tFull.fullSummary, entryShift === 'morning' ? tFull.morningShort : tFull.eveningShort);
+            payload += buildPurchaseFullSummaryHeading(formatDateStr(`${entryDate.getFullYear()}-${String(entryDate.getMonth() + 1).padStart(2, '0')}-${String(entryDate.getDate()).padStart(2, '0')}`), entryShift);
         }
         payload += fmtLine();
 
@@ -947,67 +937,30 @@ export default function PurchaseScreen() {
             const lbl = bonusTypeStr === 'percent' ? `${bonusRateNum}%` : `${bonusRateNum}/L`;
             return twoCol(`Bonus ${lbl}:`, `+${bonusAmount.toFixed(2)}`, { bold: true });
         };
-        const tableRowReport = (c1: string, qty: string, fat: string, snf: string, rate: string, amt: string, bold = false) => {
-            const specs = [
-                { label: 'Date/S', value: c1, width: 7 }, { label: 'Qty', value: qty, width: 4 },
-                { label: 'FAT', value: fat, width: 3 }, { label: 'SNF', value: snf, width: 3 },
-                { label: 'Rate', value: rate, width: 4 }, { label: 'Amt', value: amt, width: 4 },
-            ];
-            return thermalTableRow(specs.map((col, i) => ({ ...col, align: i ? 'right' as const : 'left' as const })), { bold });
-        };
-        const tableRowPurchase = (c1: string, c2: string, qty: string, fat: string, snf: string, rate: string, amt: string, bold = false) => {
-            const specs = [
-                { label: 'Code', value: c1, width: 4 }, { label: 'Time', value: c2, width: 4 },
-                { label: 'Qty', value: qty, width: 4 }, { label: 'FAT', value: fat, width: 3 },
-                { label: 'SNF', value: snf, width: 3 }, { label: 'Rate', value: rate, width: 4 },
-                { label: 'Amt', value: amt, width: 4 },
-            ];
-            return thermalTableRow(specs.map((col, i) => ({ ...col, align: i < 2 ? 'left' as const : 'right' as const })), { bold });
-        };
+        const purchaseRows = isReport ? [] : data.map(purchaseSummaryValues);
+        const purchaseWidths = purchaseSummaryWidths(purchaseRows);
+        const reportRows = isReport ? data.map(collectionReportValues) : [];
+        const reportWidths = collectionReportWidths(reportRows);
 
-        // Header row — short labels so they fit fixed thermal columns.
-        // Devanagari widths must stay within column width to avoid truncation.
+        // Hindi is rendered as a proportional bitmap, so print a translated
+        // legend above a native-font table to keep numbers under their headers.
         const isHi = (tFull as any).from === 'से';
-        const hCode = isHi ? 'कोड' : 'Code';
-        const hTime = isHi ? 'समय' : 'Time';
-        const hQty = isHi ? ' मा' : ' Qty';
-        const hFat = isHi ? 'फै' : 'Fat';
-        const hSnf = isHi ? 'एस' : 'Snf';
-        const hRate = isHi ? ' दर' : 'Rate';
-        const hAmt = isHi ? ' रा' : ' Amt';
-        const hDateS = isHi ? 'दि/प' : 'Date/S';
         if (isReport) {
-            payload += tableRowReport(hDateS, hQty, hFat, hSnf, hRate, hAmt, true);
+            if (isHi) payload += fmtLeft('तारीख/पाली M=सुबह E=शाम');
+            if (isHi) payload += fmtLeft('मात्रा फैट SNF दर राशि');
+            payload += collectionReportLegend(reportWidths);
+            payload += collectionReportHeader(reportWidths);
         } else {
-            payload += tableRowPurchase(hCode, hTime, hQty, hFat, hSnf, hRate, hAmt, true);
+            if (isHi) payload += fmtLeft('कोड समय मात्रा फैट SNF दर राशि');
+            payload += purchaseSummaryLegend(purchaseWidths);
+            payload += purchaseSummaryHeader(purchaseWidths);
         }
 
-        for (const c of data) {
-            const d = new Date(c.date);
-            const dd = String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0');
-            const shiftLetter = c.shift === 'morning' ? tFull.morningShort : tFull.eveningShort;
-            // Real entry time (HH:MM) from createdAt; fallback to shift default.
-            let time = c.shift === 'morning' ? '6:00' : '18:00';
-            const createdAt = (c as any).createdAt;
-            if (createdAt) {
-                const ct = new Date(createdAt);
-                if (!isNaN(ct.getTime())) {
-                    time = `${ct.getHours()}:${String(ct.getMinutes()).padStart(2, '0')}`;
-                }
-            }
-            const code = String(c.farmerCode || c.purchaseFarmer?.code || '-');
-            // Keep the saved numbers intact. A large value takes a labelled
-            // fallback row rather than being rounded or sliced to fit.
-            const qty = thermalNumber(c.quantity);
-            const fat = thermalNumber(c.fat);
-            const snf = thermalNumber(c.snf);
-            const rate = thermalNumber(c.rate);
-            const amt = thermalNumber(c.amount);
-            if (isReport) {
-                payload += tableRowReport(`${dd}-${shiftLetter}`, qty, fat, snf, rate, amt);
-            } else {
-                payload += tableRowPurchase(code, time, qty, fat, snf, rate, amt);
-            }
+        for (let index = 0; index < data.length; index++) {
+            const c = data[index];
+            payload += isReport
+                ? collectionReportRow(reportRows[index], reportWidths)
+                : purchaseSummaryRow(purchaseRows[index], purchaseWidths);
             payload += bonusLine(Number((c as any).bonusAmount) || 0, String((c as any).bonusType || ''), Number((c as any).bonusRate) || 0);
         }
 
@@ -1074,7 +1027,7 @@ export default function PurchaseScreen() {
                 payload += fmtLeft(`${tShort.name} : ${farmerForHeader.name}`);
             }
         } else {
-            payload += threeCol(formatDateStr(`${entryDate.getFullYear()}-${String(entryDate.getMonth() + 1).padStart(2, '0')}-${String(entryDate.getDate()).padStart(2, '0')}`), tShort.shortSummary, entryShift === 'morning' ? tShort.morningShort : tShort.eveningShort);
+            payload += buildPurchaseShortSummaryHeading(formatDateStr(`${entryDate.getFullYear()}-${String(entryDate.getMonth() + 1).padStart(2, '0')}-${String(entryDate.getDate()).padStart(2, '0')}`), entryShift);
         }
         payload += fmtLine();
         payload += twoCol(`${tShort.samples} :`, String(data.length));
@@ -1217,7 +1170,7 @@ export default function PurchaseScreen() {
 
 
     // Ponytail ctx — single source for all tabs (no prop drilling duplication)
-    const purchaseCtx: any = { s, colors, t, isDark, entryDate, setShowDateModal, formatDate, entryShift, setEntryShift, isMorning, selectedCustomer, setSelectedCustomer, setEditingCustomer, setShowAddCustomer, showInlineSearch, setShowInlineSearch, inlineSearchCode, setInlineSearchCode, inlineSearchResults, inlineSearchLoading, handleSelectCustomer, handleSaveEntry, milkType, setMilkType, milkQty, setMilkQty, fatValue, setFatValue, snfValue, setSnfValue, rateValue, setRateValue, computeAmount, isZero, setIsZero, noPrint, setNoPrint, saving, isPrinterConnected, historyTotals, todayRate, milkRateSettings, showCow, showBuffalo, bonusEnabled, bonusType, bonusRate, bonusApplied, setBonusApplied, computeBaseAmount, computeBonusAmount, fatRateLocked, fixRateLocked, collections, historyLoading, saleEntrySearch, setSaleEntrySearch, isPrinting, handlePrintPress, setActionMenuEntry, selectedReportFarmer, setSelectedReportFarmer, reportFarmerFilter, reportStartDate, reportEndDate, setReportStartDate, setReportEndDate, filteredReportTotals, filteredReportCollections, reportLoading: reportPending, reportError: reportIsCurrent ? reportError : '', reportCollections: filteredReportCollections, reportTotalCount: reportIsCurrent ? reportTotalCount : 0, reportFarmerCodeSearch, setReportFarmerCodeSearch, reportFarmers, reportFarmerSearchLoading, reportFarmerSearchError, customers, farmerPage, setFarmerPage, farmerPagination, farmerHasMore, farmerLoadingMore, handleLoadMoreFarmers, setShowReportFarmerModal, showReportFarmerModal, handleReportBatchPrint, handleFullSummaryPrint, handleShortSummaryPrint, handleExportReportPdf, setPrintSource, formatDateStr, farmerTabSearch, setFarmerTabSearch, farmerSearchLoading, handleExportFarmersPdf, handleEditCustomer, handleDeleteCustomer, handleRestoreCustomer };
+    const purchaseCtx: any = { s, colors, t, isDark, entryDate, setShowDateModal, formatDate, entryShift, setEntryShift, isMorning, selectedCustomer, setSelectedCustomer, setEditingCustomer, setShowAddCustomer, showInlineSearch, setShowInlineSearch, inlineSearchCode, setInlineSearchCode, inlineSearchResults, inlineSearchLoading, handleSelectCustomer, handleSaveEntry, milkType, setMilkType, milkQty, setMilkQty, fatValue, setFatValue, snfValue, setSnfValue, rateValue, setRateValue, computeAmount, isZero, setIsZero, noPrint, setNoPrint, saving, isPrinterConnected, historyTotals, todayRate, milkRateSettings, showCow, showBuffalo, bonusEnabled, bonusType, bonusRate, bonusApplied, setBonusApplied, computeBaseAmount, computeBonusAmount, fatRateLocked, fixRateLocked, collections, historyLoading, saleEntrySearch, setSaleEntrySearch, isPrinting, handlePrintPress, setActionMenuEntry, selectedReportFarmer, setSelectedReportFarmer, reportFarmerFilter, reportStartDate, reportEndDate, setReportStartDate, setReportEndDate, filteredReportTotals, filteredReportBonus, filteredReportCollections, reportLoading: reportPending, reportError: reportIsCurrent ? reportError : '', reportCollections: filteredReportCollections, reportTotalCount: reportIsCurrent ? reportTotalCount : 0, reportFarmerCodeSearch, setReportFarmerCodeSearch, reportFarmers, reportFarmerSearchLoading, reportFarmerSearchError, customers, farmerPage, setFarmerPage, farmerPagination, farmerHasMore, farmerLoadingMore, handleLoadMoreFarmers, setShowReportFarmerModal, showReportFarmerModal, handleReportBatchPrint, handleFullSummaryPrint, handleShortSummaryPrint, handleExportReportPdf, setPrintSource, formatDateStr, farmerTabSearch, setFarmerTabSearch, farmerSearchLoading, handleExportFarmersPdf, handleEditCustomer, handleDeleteCustomer, handleRestoreCustomer };
 
     return (
         <View style={s.container}>
@@ -1791,9 +1744,9 @@ const createStyles = (colors: any, isDark: boolean) => StyleSheet.create({
     dateSeparator: { fontSize: 14, color: colors.mutedForeground, fontWeight: '600' },
     reportSummaryCard: { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, marginBottom: 8 },
     reportSummaryRow: { flexDirection: 'row', alignItems: 'center' },
-    reportSummaryItem: { flex: 1, alignItems: 'center' },
+    reportSummaryItem: { flex: 1, minWidth: 0, alignItems: 'center', paddingHorizontal: 2 },
     reportSummaryLabel: { fontSize: 10, color: colors.mutedForeground, fontWeight: '500' },
-    reportSummaryValue: { fontSize: 15, fontWeight: '800', color: colors.foreground, marginTop: 2 },
+    reportSummaryValue: { fontSize: 15, fontWeight: '800', color: colors.foreground, textAlign: 'center', maxWidth: '100%' },
     reportSummaryDivider: { width: 1, height: 30, backgroundColor: colors.border },
     reportCapNote: { fontSize: 10, fontWeight: '600', color: colors.warning, textAlign: 'center', marginBottom: 6 },
     exportReportBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: colors.primary, paddingVertical: 12, borderRadius: 10, marginBottom: 8 },

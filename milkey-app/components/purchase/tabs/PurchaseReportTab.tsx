@@ -4,10 +4,11 @@ import { Pressable } from '@/components/ui/HapticPressable';
 import { TextInput } from '@/components/ui/HapticTextInput';
 import { User, ChevronDown, X, FileText, Printer, Download, Calendar as CalendarIcon, Search, Check, Droplets } from 'lucide-react-native';
 import { DateRangePicker } from '@/components/DateRangePicker';
+import { reportSummaryNumber } from '@/lib/purchaseReportSummary';
 
 // Ponytail reusable — single source, no duplication, no UI change
 export function PurchaseReportTab(props:any){
-  const { s, colors, t, isDark, selectedReportFarmer, setSelectedReportFarmer, reportFarmerFilter, reportStartDate, reportEndDate, setReportStartDate, setReportEndDate, filteredReportTotals, filteredReportCollections, reportLoading, reportError, reportCollections, reportTotalCount, reportFarmerCodeSearch, setReportFarmerCodeSearch, reportFarmers, reportFarmerSearchLoading, reportFarmerSearchError, setShowReportFarmerModal, showReportFarmerModal, handleReportBatchPrint, handleFullSummaryPrint, handleShortSummaryPrint, handleExportReportPdf, setPrintSource, isPrinting, formatDateStr, formatDate } = (props as any).ctx || props;
+  const { s, colors, t, isDark, selectedReportFarmer, setSelectedReportFarmer, reportFarmerFilter, reportStartDate, reportEndDate, setReportStartDate, setReportEndDate, filteredReportTotals, filteredReportBonus, filteredReportCollections, reportLoading, reportError, reportCollections, reportTotalCount, reportFarmerCodeSearch, setReportFarmerCodeSearch, reportFarmers, reportFarmerSearchLoading, reportFarmerSearchError, setShowReportFarmerModal, showReportFarmerModal, handleReportBatchPrint, handleFullSummaryPrint, handleShortSummaryPrint, handleExportReportPdf, setPrintSource, isPrinting, formatDateStr, formatDate } = (props as any).ctx || props;
   const reportUnavailable = reportLoading || !!reportError || !reportStartDate || !reportEndDate || !filteredReportCollections.length || reportTotalCount > reportCollections.length;
   return (
         <View>
@@ -39,21 +40,30 @@ export function PurchaseReportTab(props:any){
                 <View style={s.reportSummaryCard}>
                     <View style={s.reportSummaryRow}>
                         <View style={s.reportSummaryItem}>
-                            <Text style={s.reportSummaryLabel}>Total Qty</Text>
-                            <Text style={s.reportSummaryValue}>{filteredReportTotals.quantity.toFixed(1)} L</Text>
+                            <Text style={s.reportSummaryValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{reportSummaryNumber(filteredReportTotals.quantity, 0, 3)} L</Text>
+                            <Text style={s.reportSummaryLabel} numberOfLines={1}>Quantity</Text>
                         </View>
                         <View style={s.reportSummaryDivider} />
                         <View style={s.reportSummaryItem}>
-                            <Text style={s.reportSummaryLabel}>Avg Rate</Text>
-                            <Text style={s.reportSummaryValue}>₹{filteredReportTotals.quantity > 0 ? (filteredReportTotals.amount / filteredReportTotals.quantity).toFixed(1) : '0'}</Text>
+                            <Text style={[s.reportSummaryValue, { color: colors.primary }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>₹{reportSummaryNumber(filteredReportTotals.quantity > 0 ? filteredReportTotals.amount / filteredReportTotals.quantity : 0, 2)}</Text>
+                            <Text style={s.reportSummaryLabel} numberOfLines={1}>Avg Rate</Text>
                         </View>
                         <View style={s.reportSummaryDivider} />
                         <View style={s.reportSummaryItem}>
-                            <Text style={s.reportSummaryLabel}>Total Amt</Text>
-                            <Text style={[s.reportSummaryValue, { color: colors.primary }]}>₹{filteredReportTotals.amount.toFixed(0)}</Text>
+                            <Text style={[s.reportSummaryValue, { color: colors.primary }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>₹{reportSummaryNumber(filteredReportTotals.amount)}</Text>
+                            <Text style={s.reportSummaryLabel} numberOfLines={1}>Amount</Text>
+                        </View>
+                        <View style={s.reportSummaryDivider} />
+                        <View style={s.reportSummaryItem}>
+                            <Text style={[s.reportSummaryValue, { color: colors.primary }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{filteredReportBonus == null ? '--' : `₹${reportSummaryNumber(filteredReportBonus)}`}</Text>
+                            <Text style={s.reportSummaryLabel} numberOfLines={1}>Bonus</Text>
                         </View>
                     </View>
                 </View>
+            )}
+
+            {reportStartDate && reportEndDate && !reportLoading && !reportError && filteredReportBonus == null && (
+                <Text style={s.reportCapNote}>Bonus total unavailable for this range. Select a smaller date range.</Text>
             )}
 
             {/* Print & Export Buttons */}
@@ -160,9 +170,7 @@ export function PurchaseReportTab(props:any){
                         <Text style={[s.tFootText, s.entryCell2]}></Text>
                         <Text style={[s.tFootText, s.entryCell2]}></Text>
                         <Text style={[s.tFootText, s.entryCell2, { color: colors.primary }]}>
-                            {(filteredReportCollections.reduce((sum, c: any) => sum + (Number(c.bonusAmount) || 0), 0)) > 0
-                                ? `₹${filteredReportCollections.reduce((sum, c: any) => sum + (Number(c.bonusAmount) || 0), 0).toFixed(0)}`
-                                : ''}
+                            {filteredReportBonus == null ? '--' : filteredReportBonus > 0 ? `₹${reportSummaryNumber(filteredReportBonus)}` : ''}
                         </Text>
                         <Text style={[s.tFootText, s.entryCell3, { color: colors.primary }]}>₹{filteredReportTotals.amount.toFixed(0)}</Text>
                     </View>

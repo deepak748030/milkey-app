@@ -5,7 +5,7 @@ import { thermalTableRow, thermalNumber } from './thermalTable';
  * Labels are localized via `getSlipLabels()` which reads the current app
  * language from `languageStore`.
  */
-import { brandedFooter, brandedHeader, twoCol, line as fmtLine, feed } from './printFormat';
+import { brandedFooter, brandedHeader, twoCol, threeCol, line as fmtLine, feed } from './printFormat';
 import { left as fmtLeft, center as fmtCenter } from './printFormat';
 import type { Payment, MemberPayment, PrintSettings, Farmer, Member } from './milkeyApi';
 import { formatSellingAdvance } from './sellingPayment';
@@ -90,11 +90,9 @@ export function buildJointCollectionPaymentSlipPayload(
     payload += fmtLeft(`${t.date} :  ${ds} -${de}`);
     const addr = (printSettings?.address || '').trim();
     if (addr) payload += fmtLeft(`Address :  ${addr}`);
-    payload += feed(1);
     payload += fmtLine();
     // Collection Entries header
     payload += fmtCenter(`: ${t.milkEntries || 'Collection Entries'} :`, { bold: true });
-    payload += fmtLine();
     // 31-character table on 58mm. Rows that do not fit are printed as
     // labelled details; never cut off a saved quantity, rate or amount.
     const specs = [
@@ -103,7 +101,6 @@ export function buildJointCollectionPaymentSlipPayload(
         { label: 'Rate', width: 4 }, { label: 'Amt', width: 5 },
     ];
     payload += thermalTableRow(specs.map(col => ({ ...col, value: col.label, align: 'left' as const })), { bold: true });
-    payload += fmtLine();
     if (collections.length === 0) {
         payload += fmtCenter('- No entries -');
     } else {
@@ -112,8 +109,6 @@ export function buildJointCollectionPaymentSlipPayload(
             payload += thermalTableRow(specs.map((col, i) => ({ ...col, value: values[i], align: i === 0 ? 'left' as const : 'right' as const })));
         }
     }
-    payload += feed(1);
-    payload += fmtLine();
     // Totals
     const totalQty = collections.reduce((s, c) => s + (c.quantity || 0), 0);
     const totalAmt = collections.reduce((s, c) => s + (c.amount || 0), 0);
@@ -122,9 +117,19 @@ export function buildJointCollectionPaymentSlipPayload(
     const displayQty = collections.length ? totalQty : (0);
     const displayAmt = collections.length ? totalAmt : (p.entriesAmount ?? p.totalMilkAmount ?? 0);
     const displayAvg = collections.length ? avgRate : 0;
-    payload += twoCol(`${t.totalQty} :`, displayQty.toFixed(2));
-    payload += twoCol(`${t.averageRate} :`, displayAvg.toFixed(2));
-    payload += twoCol(`${t.totalAmount} :`, displayAmt.toFixed(2));
+    // Keep the previously displayed two-decimal precision, omitting only
+    // unnecessary .00 for rate/amount as in the requested compact summary.
+    const qtyText = displayQty.toFixed(2);
+    const rateText = displayAvg.toFixed(2).replace(/\.00$/, '');
+    const amountText = displayAmt.toFixed(2).replace(/\.00$/, '');
+    if ([qtyText, rateText, amountText].every(value => value.length <= 10)) {
+        payload += threeCol(qtyText, rateText, amountText);
+    } else {
+        // Oversized values must not overlap or lose digits on a 58mm printer.
+        payload += twoCol(`${t.totalQty} :`, qtyText);
+        payload += twoCol(`${t.averageRate} :`, rateText);
+        payload += twoCol(`${t.totalAmount} :`, amountText);
+    }
     payload += feed(1);
     payload += fmtLine();
     // Payment Slip section
@@ -155,7 +160,8 @@ export function buildJointCollectionPaymentSlipPayload(
     payload += twoCol(`${t.paidAmount} :`, (p.amount || 0).toFixed(2));
     payload += fmtLine();
     payload += twoCol(`${t.closingBal} :`, (p.closingBalance || 0).toFixed(2), { bold: true });
-    payload += brandedFooter(printSettings?.extraInfo?.trim() || t.thankYou);
+    // This slip has no extra blank row between closing balance and footer.
+    payload += brandedFooter(printSettings?.extraInfo?.trim() || t.thankYou).slice(1);
     return payload;
 }
 
@@ -178,12 +184,12 @@ export function buildSellingPaymentSlipPayload(
     payload += twoCol(`${t.qty}:`, milkQty + ' L');
     payload += twoCol(`${t.rate}:`, 'Rs ' + milkRate + '/L');
     payload += twoCol(`${t.milkAmount}:`, (p.totalSellAmount || 0).toFixed(2));
-    payload += twoCol(`${t.sellingAdvance}:`, formatSellingAdvance(p, 2));
+    payload += twoCol(`${t.advanceProduct}:`, formatSellingAdvance(p, 2));
     payload += twoCol(`${t.totalPayable}:`, (p.netPayable || 0).toFixed(2));
     payload += twoCol(`${t.paidAmount}:`, (p.amount || 0).toFixed(2));
     payload += fmtLine();
     payload += twoCol(`${t.closingBal}:`, (p.closingBalance || 0).toFixed(2), { bold: true });
-    payload += brandedFooter(printSettings?.extraInfo?.trim() || t.thankYou);
+    payload += brandedFooter(printSettings?.extraInfo?.trim() || t.thankYou).slice(1);
     return payload;
 }
 

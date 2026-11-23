@@ -80,6 +80,12 @@ test('joint settlement slip fits 58mm and prints the saved payment values', () =
     checkWidths(payload);
     assert.match(payload, /Date\/S\s+Qty\s+FAT\s+SNF\s+Rate\s+Amt/);
     assert.match(payload, /23\/11-E\s+5\.0\s+0\.0\s+0\.0\s+60\.0\s+300\.0/);
+    const divider = '[L]' + '.'.repeat(32) + '\n';
+    assert.ok(payload.includes('[L]Address :  Jhalmuri\n' + divider + '[C]<b>: Milk Entries :</b>\n[L]<b>Date/S'));
+    assert.match(payload, /Amt *<\/b>\n\[L\]23\/11-E/);
+    assert.match(payload, /23\/11-M[^\n]*\n\[L\]11\.50\[C\]60\[R\]690\n/);
+    assert.doesNotMatch(payload, /Total Qty|Average Rate|Total Amount/);
+    assert.ok(payload.includes('[L]<b>Closing Bal :</b>[R]<b>-900.00</b>\n' + divider));
     assert.match(payload, /690 \+ 53 = 743/); assert.match(payload, /-400\.00/); assert.match(payload, /-900\.00/);
     assert.equal(payment.netPayable, -400); assert.equal(rows[0].amount, 300);
 });
@@ -92,11 +98,45 @@ test('legacy payment display fallback remains unchanged', () => {
     checkWidths(payload);
 });
 
+test('joint summary keeps fractional totals and safely labels oversized totals', () => {
+    const p = {farmer:{name:'A'},date:'2026-11-23',totalMilkAmount:0};
+    const row = {date:p.date,shift:'morning',quantity:2,rate:10.25,amount:20.5};
+    const normal = builders.buildJointCollectionPaymentSlipPayload(p, [row], {});
+    assert.match(normal, /\[L\]2\.00\[C\]10\.25\[R\]20\.50/);
+    const large = builders.buildJointCollectionPaymentSlipPayload(p, [{...row, amount:12345678901.25}], {});
+    assert.match(large, /Total Amount :\[R\]12345678901\.25/);
+    checkWidths(large);
+});
+
 test('selling payment uses stored signed advance and includes paise', () => {
     const p = {member:{name:'Prem'}, date:'2026-11-23', previousBalance:-10.25, totalSellAmount:350.5, advanceApplied:600, advanceEffect:'add', netPayable:940.25, amount:100.25, closingBalance:840 };
     const payload = builders.buildSellingPaymentSlipPayload(p, {});
-    assert.match(payload, /\+600\.00/); assert.match(payload, /940\.25/); assert.match(payload, /100\.25/);
+    assert.match(payload, /Advance \/ Product:\[R\]\+600\.00/); assert.doesNotMatch(payload, /Selling Advance:/);
+    assert.match(payload, /940\.25/); assert.match(payload, /100\.25/);
+    assert.ok(payload.includes('[L]<b>Closing Bal:</b>[R]<b>840.00</b>\n[L]' + '.'.repeat(32) + '\n'));
     checkWidths(payload);
+    const deducted = builders.buildSellingPaymentSlipPayload({...p, advanceApplied:20.75, advanceEffect:'subtract'}, {});
+    assert.match(deducted, /Advance \/ Product:\[R\]-20\.75/);
+    const zero = builders.buildSellingPaymentSlipPayload({...p, advanceApplied:0}, {});
+    assert.match(zero, /Advance \/ Product:\[R\]0\.00/);
+    checkWidths(deducted); checkWidths(zero);
+});
+
+test('selling payment slip screen thermal print uses the same renamed field and compact footer', () => {
+    const source = fs.readFileSync(path.join(__dirname, '../app/selling-payment-slip.tsx'), 'utf8');
+    const start = source.indexOf('    const generateThermalPayload =');
+    const end = source.indexOf('    const showToast', start);
+    const js = ts.transpileModule(source.slice(start, end).replace('const generateThermalPayload =', 'module.exports ='), {compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
+    const selling = load('./sellingPayment');
+    const payment = {member:{name:'Prem Singh'}, date:'2026-11-23', periodStart:'2026-11-23', periodEnd:'2026-11-24', previousBalance:50, totalQuantity:14, milkRate:70, totalSellAmount:980, advanceApplied:20, advanceEffect:'add', netPayable:1050, amount:1050, closingBalance:0};
+    const original = JSON.stringify(payment); const mod = {exports:{}};
+    vm.runInNewContext(js, {module:mod, exports:mod.exports, payment, printSettings:{extraInfo:'Yes !'}, getSlipLabels:()=>labels, brandedHeader:fmt.brandedHeader, brandedFooter:fmt.brandedFooter, twoCol:fmt.twoCol, labelValueWrap:fmt.labelValueWrap, fmtLine:fmt.line, feed:fmt.feed, formatSellingAdvance:selling.formatSellingAdvance, formatDateDDMMYYYYLocal:()=> '23/11/2026', Number});
+    const payload = mod.exports();
+    assert.match(payload, /Advance \/ Product:\[R\]\+20\.00/);
+    assert.doesNotMatch(payload, /Selling Advance:/);
+    assert.ok(payload.includes('[L]<b>Closing Bal:</b>[R]<b>0.00</b>\n[L]' + '.'.repeat(32) + '\n[C]Yes !'));
+    assert.match(payload, /1050\.00/); assert.match(payload, /980\.00/);
+    assert.equal(JSON.stringify(payment), original); checkWidths(payload);
 });
 
 test('long labels and Hindi three-column lines remain complete and bounded', () => {
@@ -118,9 +158,29 @@ test('receipt sections have intentional gaps while adjacent item rows stay evenl
     ];
     const payload = builders.buildJointCollectionPaymentSlipPayload(p, rows, {});
     assert.match(payload, /23\/11-E[^\n]*\n\[L\]23\/11-M/);
-    assert.match(payload, /23\/11-M[^\n]*\n\n\[L\]\.\.+\n\[L\]Total Qty/);
-    assert.match(payload, /Total Amount[^\n]*\n\n\[L\]\.\.+\n\[C\]<b>Payment Slip/);
+    assert.match(payload, /23\/11-M[^\n]*\n\[L\]10\.00\[C\]10\[R\]100\n\n\[L\]\.\.+\n\[C\]<b>Payment Slip/);
     checkWidths(payload);
+});
+
+test('customer advance slip matches the compact reference without hiding partial balances', () => {
+    const advancePrint = load('./sellingAdvancePrint');
+    const rows = [
+        {name:'Ram kumar', note:'Jdjd', amount:600, remaining:600, date:'2026-11-17T12:00:00', status:'Pending'},
+        {name:'Dee', note:'Tsgge', amount:200, remaining:200, date:'2026-11-17T12:00:00', status:'Pending'},
+    ];
+    const before = JSON.stringify(rows), divider = '[L]' + '.'.repeat(32) + '\n';
+    const payload = advancePrint.buildSellingAdvanceReportPayload(rows, {dairyName:'Madhusudan', extraInfo:'Yes !'}, 2);
+    assert.ok(payload.includes('[L]<b>Customer Advance</b>\n[L]Records:[R]2\n' + divider));
+    assert.ok(payload.includes('[L]1. Ram kumar[R]Rs 600.00\n[L]17/11/2026[R]Pending\n[L]Note: Jdjd\n' + divider));
+    assert.ok(payload.includes('[L]2. Dee[R]Rs 200.00\n[L]17/11/2026[R]Pending\n[L]Note: Tsgge\n' + divider));
+    assert.ok(payload.includes('[L]<b>Total (shown):</b>[R]<b>Rs 800.00</b>\n' + divider + '[C]Yes !'));
+    assert.doesNotMatch(payload, /Remaining:|Selling Advances Report|Amount:|Date:|Status:/);
+    assert.equal(JSON.stringify(rows), before); checkWidths(payload);
+    const partial = advancePrint.buildSellingAdvanceReportPayload([{...rows[0], remaining:250, status:'Partial'}], null, 1);
+    assert.match(partial, /1\. Ram kumar\[R\]Rs 600\.00/);
+    assert.match(partial, /Remaining:\[R\]Rs 250\.00/);
+    assert.match(partial, /Remaining \(shown\):<\/b>\[R\]<b>Rs 250\.00/);
+    checkWidths(partial);
 });
 
 test('selling customer advance prints visible records, full values, and the partial-list scope', () => {

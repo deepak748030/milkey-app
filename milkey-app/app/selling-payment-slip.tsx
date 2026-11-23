@@ -162,12 +162,12 @@ export default function SellingPaymentSlipScreen() {
         payload += twoCol(`${t.qty}:`, milkQty + ' L');
         payload += twoCol(`${t.rate}:`, 'Rs ' + milkRate + '/L');
         payload += twoCol(`${t.milkAmount}:`, (p.totalSellAmount || 0).toFixed(2));
-        payload += twoCol(`${t.sellingAdvance}:`, formatSellingAdvance(p, 2));
+        payload += twoCol(`${t.advanceProduct}:`, formatSellingAdvance(p, 2));
         payload += twoCol(`${t.totalPayable}:`, (p.netPayable || 0).toFixed(2));
         payload += twoCol(`${t.paidAmount}:`, (p.amount || 0).toFixed(2));
         payload += fmtLine();
         payload += twoCol(`${t.closingBal}:`, (p.closingBalance || 0).toFixed(2), { bold: true });
-        payload += brandedFooter(printSettings?.extraInfo?.trim() || t.thankYou);
+        payload += brandedFooter(printSettings?.extraInfo?.trim() || t.thankYou).slice(1);
         return payload;
     };
 

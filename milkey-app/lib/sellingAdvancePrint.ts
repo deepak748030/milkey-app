@@ -1,4 +1,4 @@
-import { brandedHeader, brandedFooter, center, left, twoCol, line, feed } from './printFormat';
+import { brandedHeader, brandedFooter, left, twoCol, line } from './printFormat';
 import type { PrintSettings } from './milkeyApi';
 
 /** A snapshot of the rows actually displayed by Customer Advance. */
@@ -24,28 +24,32 @@ export function buildSellingAdvanceReportPayload(
     availableCount: number,
 ): string {
     let payload = brandedHeader({
-        dairyName: settings?.dairyName || 'Selling Advances Report',
+        dairyName: settings?.dairyName || 'Customer Advance',
         address: settings?.address || '',
         mobileNumber: settings?.mobileNumber || '',
         showMobileOnReceipt: settings?.showMobileOnReceipt !== false,
     });
-    payload += center('Selling Advances Report', { bold: true });
-    payload += twoCol('Records printed:', String(rows.length));
+    payload += left('Customer Advance', { bold: true });
+    payload += twoCol('Records:', String(rows.length));
     // The screen is paginated. Do not imply that a loaded subset is the full list.
     if (availableCount > rows.length) payload += left(`Showing ${rows.length} of ${availableCount} records`);
     payload += line();
     rows.forEach((row, index) => {
-        payload += left(`${index + 1}. ${row.name || '-'}`, { bold: true });
-        payload += twoCol('Date:', dateLabel(row.date));
-        payload += twoCol('Amount:', `Rs ${Number(row.amount || 0).toFixed(2)}`);
-        payload += twoCol('Remaining:', `Rs ${Number(row.remaining || 0).toFixed(2)}`);
-        payload += twoCol('Status:', row.status || '-');
+        const amount = Number(row.amount || 0);
+        const remaining = Number(row.remaining || 0);
+        payload += twoCol(`${index + 1}. ${row.name || '-'}`, `Rs ${amount.toFixed(2)}`);
+        payload += twoCol(dateLabel(row.date), row.status || '-');
+        // A partial settlement must retain its remaining balance even though
+        // fully pending rows can use the compact three-line layout.
+        if (remaining !== amount) payload += twoCol('Remaining:', `Rs ${remaining.toFixed(2)}`);
         payload += left(`Note: ${row.note || '-'}`);
-        if (index < rows.length - 1) payload += feed(1);
+        payload += line();
     });
-    payload += line();
-    payload += twoCol('Printed remaining:', `Rs ${rows.reduce((sum, row) => sum + Number(row.remaining || 0), 0).toFixed(2)}`, { bold: true });
-    payload += brandedFooter(settings?.extraInfo?.trim());
+    const hasDifferentRemaining = rows.some(row => Number(row.remaining || 0) !== Number(row.amount || 0));
+    const totalLabel = hasDifferentRemaining ? 'Remaining (shown):' : 'Total (shown):';
+    payload += twoCol(totalLabel, `Rs ${rows.reduce((sum, row) => sum + Number(row.remaining || 0), 0).toFixed(2)}`, { bold: true });
+    // Remove only the extra blank row before this report's footer divider.
+    payload += brandedFooter(settings?.extraInfo?.trim()).slice(1);
     return payload;
 }
 
