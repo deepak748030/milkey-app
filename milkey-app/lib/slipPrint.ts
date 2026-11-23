@@ -1,4 +1,5 @@
-import { thermalTableRow, thermalNumber } from './thermalTable';
+import { thermalNumber } from './thermalTable';
+import { collectionPaymentTable, collectionPaymentMilkEquation, CollectionPaymentRow } from './collectionPaymentTable';
 /**
  * Shared thermal-printer payload builders for register & selling payment slips.
  *
@@ -63,19 +64,10 @@ function formatDateShortYY(dateStr?: string): string {
     const yy = String(d.getFullYear()).slice(-2);
     return `${dd}/${mm}/${yy}`;
 }
-function formatDateShortDMShift(dateStr?: string, shift?: string): string {
-    if (!dateStr) return '';
-    const d = new Date(dateStr);
-    const dd = String(d.getDate()).padStart(2, '0');
-    const mm = String(d.getMonth() + 1).padStart(2, '0');
-    const s = shift === 'evening' ? 'E' : shift === 'morning' ? 'M' : '';
-    return s ? `${dd}/${mm}-${s}` : `${dd}/${mm}`;
-}
-
 /** Joint Collection + Register payment slip - exactly like image: collection entries + payment slip */
 export function buildJointCollectionPaymentSlipPayload(
     p: Payment,
-    collections: { date: string; shift?: string; quantity: number; fat?: number; snf?: number; rate: number; amount: number }[],
+    collections: CollectionPaymentRow[],
     printSettings: PrintSettings | null | undefined,
 ): string {
     const t = getSlipLabels();
@@ -87,29 +79,18 @@ export function buildJointCollectionPaymentSlipPayload(
     payload += fmtLeft(`${t.name} :  ${p.farmer?.name || '-'}`);
     const ds = formatDateShortYY(p.periodStart || p.date);
     const de = formatDateShortYY(p.periodEnd || p.date);
-    payload += fmtLeft(`${t.date} :  ${ds} -${de}`);
+    payload += fmtLeft(`${t.date} :  ${ds} - ${de}`);
     const addr = (printSettings?.address || '').trim();
     if (addr) payload += fmtLeft(`Address :  ${addr}`);
     payload += fmtLine();
     // Collection Entries header
     payload += fmtCenter(`: ${t.milkEntries || 'Collection Entries'} :`, { bold: true });
-    // 31-character table on 58mm. Rows that do not fit are printed as
-    // labelled details; never cut off a saved quantity, rate or amount.
-    const specs = [
-        { label: 'Date/S', width: 7 }, { label: 'Qty', width: 4 },
-        { label: 'FAT', width: 3 }, { label: 'SNF', width: 3 },
-        { label: 'Rate', width: 4 }, { label: 'Amt', width: 5 },
-    ];
-    payload += thermalTableRow(specs.map(col => ({ ...col, value: col.label, align: 'left' as const })), { bold: true });
-    if (collections.length === 0) {
-        payload += fmtCenter('- No entries -');
-    } else {
-        for (const c of collections) {
-            const values = [formatDateShortDMShift(c.date, c.shift), thermalNumber(c.quantity, 1), thermalNumber(c.fat, 1), thermalNumber(c.snf, 1), thermalNumber(c.rate, 1), thermalNumber(c.amount, 1)];
-            payload += thermalTableRow(specs.map((col, i) => ({ ...col, value: values[i], align: i === 0 ? 'left' as const : 'right' as const })));
-        }
-    }
-    // Totals
+    // A compact bitmap table keeps all seven headings and recorded values
+    // aligned on 58mm paper; oversized entries use a labelled fallback.
+    payload += collectionPaymentTable(collections);
+    if (collections.length === 0) payload += fmtCenter('- No entries -');
+    // The reference leaves one small gap before the totals, without a divider.
+    payload += feed(1);
     const totalQty = collections.reduce((s, c) => s + (c.quantity || 0), 0);
     const totalAmt = collections.reduce((s, c) => s + (c.amount || 0), 0);
     const avgRate = totalQty > 0 ? totalAmt / totalQty : 0;
@@ -119,7 +100,7 @@ export function buildJointCollectionPaymentSlipPayload(
     const displayAvg = collections.length ? avgRate : 0;
     // Keep the previously displayed two-decimal precision, omitting only
     // unnecessary .00 for rate/amount as in the requested compact summary.
-    const qtyText = displayQty.toFixed(2);
+    const qtyText = `${displayQty.toFixed(2)} L`;
     const rateText = displayAvg.toFixed(2).replace(/\.00$/, '');
     const amountText = displayAmt.toFixed(2).replace(/\.00$/, '');
     if ([qtyText, rateText, amountText].every(value => value.length <= 10)) {
@@ -130,18 +111,20 @@ export function buildJointCollectionPaymentSlipPayload(
         payload += twoCol(`${t.averageRate} :`, rateText);
         payload += twoCol(`${t.totalAmount} :`, amountText);
     }
-    payload += feed(1);
     payload += fmtLine();
     // Payment Slip section
     payload += fmtCenter(`${t.paymentSlip} :`, { bold: true });
-    payload += twoCol(`${t.lastPayment} :`, (p.previousBalance || 0).toFixed(2));
+    // Keep the existing two-decimal rounding, but omit .00 for whole amounts
+    // like the reference receipt. Fractional amounts retain both digits.
+    const paymentAmount = (value: number) => value.toFixed(2).replace(/\.00$/, '');
+    payload += twoCol(`${t.lastPayment} :`, paymentAmount(p.previousBalance || 0));
     // Only show a split when it was actually saved with the payment.
     const hasSavedSplit = p.entriesAmount != null && p.extraMilkAmount != null;
     const milkAmountValue = p.totalMilkAmount ?? 0;
     const milkEquation = hasSavedSplit
         ? `${thermalNumber(p.entriesAmount)} + ${thermalNumber(p.extraMilkAmount)} = ${thermalNumber(milkAmountValue)}`
-        : milkAmountValue.toFixed(2);
-    payload += twoCol(`${t.milkAmount} :`, milkEquation);
+        : paymentAmount(milkAmountValue);
+    payload += collectionPaymentMilkEquation(`${t.milkAmount} :`, milkEquation);
     // Advance / Total payable exactly like the Payment screen; if an older payment has
     // no stored advance value, the settled advances of the payment are summed instead.
     const settledAdvances: any[] = Array.isArray((p as any).settledAdvances) ? (p as any).settledAdvances : [];
@@ -155,11 +138,11 @@ export function buildJointCollectionPaymentSlipPayload(
     const payableValue = (p.netPayable || 0) !== 0
         ? (p.netPayable || 0)
         : milkAmountValue - advanceValue + (p.previousBalance || 0);
-    payload += twoCol(`${t.advanceProduct} :`, advanceValue.toFixed(2));
-    payload += twoCol(`${t.totalPayable} :`, payableValue.toFixed(2));
-    payload += twoCol(`${t.paidAmount} :`, (p.amount || 0).toFixed(2));
+    payload += twoCol(`${t.advanceProduct} :`, paymentAmount(advanceValue));
+    payload += twoCol(`${t.totalPayable} :`, paymentAmount(payableValue));
+    payload += twoCol(`${t.paidAmount} :`, paymentAmount(p.amount || 0));
     payload += fmtLine();
-    payload += twoCol(`${t.closingBal} :`, (p.closingBalance || 0).toFixed(2), { bold: true });
+    payload += twoCol(`${t.closingBal} :`, paymentAmount(p.closingBalance || 0), { bold: true });
     // This slip has no extra blank row between closing balance and footer.
     payload += brandedFooter(printSettings?.extraInfo?.trim() || t.thankYou).slice(1);
     return payload;

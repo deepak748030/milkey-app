@@ -29,7 +29,8 @@ function sample(code, time, quantity, fat, snf, rate, amount, shift = 'evening',
 }
 
 test('Purchase Full Summary: shift is labelled and photographed rows fit under each column', () => {
-    assert.equal(heading.buildPurchaseFullSummaryHeading('22/11/2026', 'evening'), '[L]22/11/2026[R]Shift: E\n[C]Full Summary\n\n');
+    const headingPayload = heading.buildPurchaseFullSummaryHeading('22/11/2026', 'evening');
+    assert.match(headingPayload, /^\[L\]22\/11\/2026\[R\]Shift: E\n\[L\]<img>.*<\/img>\n\[C\]Full Summary\n\[L\]<img>.*<\/img>\n$/);
     assert.match(heading.buildPurchaseFullSummaryHeading('22/11/2026', 'morning'), /Shift: M/);
     const entries = [sample(4,'16:54',5,0,0,50,275), sample(3,'14:33',1,9.8,6.5,56.53,56.53), sample(2,'14:33',3,5.2,0,52,156), sample(1,'14:33',5,0,0,70,350)];
     const original = JSON.stringify(entries);
@@ -106,6 +107,7 @@ test('actual Full Summary handler emits the correct layout for both purchase and
     assert.equal(await mod.exports('report', {silent:true}), true);
     const reportRows = entries.map(table.collectionReportValues), reportWidths = table.collectionReportWidths(reportRows);
     assert.match(sent, /Code : 11/); assert.match(sent, /Prem Singh/);
+    assert.doesNotMatch(sent, /<img>data:image\/png;base64,/); // report layout is unchanged
     assert.ok(sent.includes(table.collectionReportHeader(reportWidths) + table.collectionReportRow(reportRows[0], reportWidths)), JSON.stringify(sent));
     const bonus = fmt.twoCol('Bonus 5/L:', '+25.00', {bold:true});
     assert.ok(sent.includes(table.collectionReportRow(reportRows[0], reportWidths) + bonus + table.collectionReportRow(reportRows[1], reportWidths)));
@@ -115,6 +117,7 @@ test('actual Full Summary handler emits the correct layout for both purchase and
     assert.equal(await mod.exports('purchase', {silent:true}), true);
     const purchaseRows = entries.map(table.purchaseSummaryValues), purchaseWidths = table.purchaseSummaryWidths(purchaseRows);
     assert.match(sent, /Shift: E/); assert.match(sent, /Full Summary/);
+    assert.ok(sent.includes(heading.buildPurchaseFullSummaryHeading('2026-11-22', 'evening') + fmt.line()));
     assert.ok(sent.includes(table.purchaseSummaryHeader(purchaseWidths) + table.purchaseSummaryRow(purchaseRows[0], purchaseWidths)));
     assert.ok(sent.includes(table.purchaseSummaryRow(purchaseRows[1], purchaseWidths)));
     assert.match(sent, /Bonus 5\/L:/); assert.match(sent, /911\.77/);
@@ -144,4 +147,31 @@ test('actual Full Summary handler emits the correct layout for both purchase and
     assert.match(sent, /Total Amount :\[R\]Rs 3156\.27/);
     assert.doesNotMatch(sent, /Bonus/);
     assert.equal(JSON.stringify(photo), beforePhoto);
+});
+
+test('photographed Purchase Full Summary preserves heading position, data and bonus in both shifts', async () => {
+    const source = fs.readFileSync(path.join(__dirname, '../app/(tabs)/purchase.tsx'), 'utf8');
+    const segment = source.slice(source.indexOf('    const handleFullSummaryPrint'), source.indexOf('    const handleShortSummaryPrint'))
+        .replace('const handleFullSummaryPrint =', 'module.exports =');
+    const js = ts.transpileModule(segment, {compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
+    const fmt = load('./printFormat');
+    const t = {...labels, from:'From', to:'to', code:'Code', name:'Name', morning:'Morning', evening:'Evening', averageFatSnf:'Average FAT/SNF', samples:'Samples', totalQty:'Total Qty', avgRate:'Avg Rate', totalAmount:'Total Amount'};
+    const entries = [sample(4,'14:39',1,0,0,23,28), sample(3,'14:36',1,6.3,9,49.2,49.2), sample(2,'14:36',2,9.8,0,98,196), sample(1,'14:35',5,0,0,60,300)];
+    entries[0].bonusAmount = 5; entries[0].bonusType = 'perLitre'; entries[0].bonusRate = 5;
+    const saved = JSON.stringify(entries), rows = entries.map(table.purchaseSummaryValues), widths = table.purchaseSummaryWidths(rows);
+    for (const [entryShift, letter] of [['morning','M'], ['evening','E']]) {
+        const mod = {exports:{}}; let sent = '';
+        vm.runInNewContext(js, {module:mod, exports:mod.exports, useCallback:fn=>fn, setShowPrintTypeModal:()=>{}, printSource:'purchase', filteredReportCollections:entries, collections:entries,
+            filteredReportTotals:{quantity:9,amount:573.2}, historyTotals:{quantity:9,amount:573.2}, entryDate:new Date('2026-11-23T12:00:00'), entryShift, reportStartDate:'', reportEndDate:'', selectedReportFarmer:null,
+            getThermalSlipLabels:()=>t, formatDateStr:()=> '23/11/2026', formatDate:()=> '23 Nov 2026', receiptHeader:()=>fmt.brandedHeader({dairyName:'Madhusudan'}), receiptFooter:()=>fmt.brandedFooter('Yes !'), fmtLeft:fmt.left, fmtLine:fmt.line, twoCol:fmt.twoCol, ...table, ...heading,
+            printText:async payload=>{sent=payload;return true;}, showAlert:()=>{}, Date, Number, String, Array, Math});
+        assert.equal(await mod.exports('purchase', {silent:true}), true);
+        const expected = heading.buildPurchaseFullSummaryHeading('23/11/2026', entryShift);
+        assert.ok(sent.includes(expected + fmt.line() + table.purchaseSummaryLegend(widths) + table.purchaseSummaryHeader(widths)));
+        assert.match(sent, new RegExp(`Shift: ${letter}`));
+        for (const row of rows) assert.ok(sent.includes(table.purchaseSummaryRow(row,widths)));
+        assert.match(sent, /Bonus 5\/L:/); assert.match(sent, /\+5\.00/);
+        assert.match(sent, /Total Qty :\[R\]9\.00 L/); assert.match(sent, /Total Amount :\[R\]Rs 573\.20/);
+        assert.equal(JSON.stringify(entries), saved);
+    }
 });
