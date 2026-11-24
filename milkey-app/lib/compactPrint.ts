@@ -14,40 +14,31 @@ export function compactPrintRow(text: string, fallback: string, bold = false, la
 }
 
 const UNIFORM_SLIP = '[L]<uniform-slip>\n';
+export const COMPACT_SECTION_START = '[L]<compact-section-start>\n';
+export const COMPACT_SECTION_END = '[L]<compact-section-end>\n';
 
-/** Mark only the joint payment slip for consistent-size text rendering. */
+/** Mark the joint receipt so an unrenderable table stops the print safely. */
 export function uniformPaymentSlip(payload: string): string {
     return UNIFORM_SLIP + payload;
 }
 
-/** Convert regular DantSu text rows to the same measured bitmap cells used by
- * the payment table. Dotted rules and paper feeds remain native. */
+/** Convert only the marked entries section to measured bitmap cells.
+ * The header, farmer details and payment section keep native printer text. */
 function uniformRows(payload: string): string {
-    return payload.split('\n').map(line => {
-        if (!line || line.startsWith('[L]<compact>') || /^\[L\]\.{2,}$/.test(line)) return line;
+    let inSection = false;
+    return payload.split('\n').flatMap(line => {
+        if (line === COMPACT_SECTION_START.trimEnd()) { inSection = true; return []; }
+        if (line === COMPACT_SECTION_END.trimEnd()) { inSection = false; return []; }
+        if (!inSection || !line || line.startsWith('[L]<compact>') || /^\[L\]\.{2,}$/.test(line)) return [line];
         const matches: RegExpExecArray[] = [];
         const matcher = /\[([LCR])\]([^\[]*)/g;
         let match: RegExpExecArray | null;
         while ((match = matcher.exec(line)) !== null) matches.push(match);
         if (!matches.length || matches.map(part => part[0]).join('') !== line || matches.length > 3) return line;
-        let cells = matches.map(match => match[2].replace(/<\/?b>/gi, ''));
+        const cells = matches.map(match => match[2].replace(/<\/?b>/gi, ''));
         let alignments = matches.map(match => match[1] as 'L' | 'C' | 'R');
         let widths: number[] | undefined;
-        if (cells.length === 1 && alignments[0] === 'L') {
-            const info = /^(Code|Name|Date|Address)\s*:\s*(.*)$/i.exec(cells[0]);
-            const equation = /^(Milk Amount\s*:)\s*(.*?)\s*=\s*(\S+)\s*$/i.exec(cells[0]);
-            if (info) {
-                // The reference starts all four farmer values in one column.
-                cells = [`${info[1]} :`, info[2]];
-                alignments = ['L', 'L'];
-                widths = [90, 283];
-            } else if (equation) {
-                // Keep the final milk amount flush with the other amounts.
-                cells = [equation[1], `${equation[2].replace(/\s*\+\s*/g, ' + ')} =`, equation[3]];
-                alignments = ['L', 'R', 'R'];
-                widths = [130, 164, 76];
-            }
-        } else if (cells.length === 3 && /\sL$/.test(cells[0])) {
+        if (cells.length === 3 && /\sL$/.test(cells[0])) {
             // Align quantity under Qty and both monetary totals near the right,
             // as in the reference, rather than at the far left/centre.
             alignments = ['R', 'R', 'R'];
@@ -96,10 +87,10 @@ export async function expandCompactPrintRows(
     const renderTable = async () => {
         const indexes: number[] = [];
         rows.forEach((row, index) => { if (row?.layout?.cells.length === 7) indexes.push(index); });
-        const preferred = rows[indexes[0]]?.layout?.fontDots === 21 ? 21 : 20;
-        // All entries and headings use the same size. If the larger size does
-        // not fit on this device, re-render the entire table at 20 dots.
-        for (const fontDots of preferred === 21 ? [21, 20] : [20]) {
+        const preferred = rows[indexes[0]]?.layout?.fontDots ?? 20;
+        // All entries and headings use one size. Retry the complete table at
+        // smaller sizes if the device's actual font metrics require it.
+        for (let fontDots = preferred; fontDots >= 16; fontDots--) {
             const images = new Map<number, string>();
             try {
                 for (const index of indexes) {

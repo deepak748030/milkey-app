@@ -99,7 +99,7 @@ export async function preprocessPayloadForDevanagari(
         if (cellLayout && (cellLayout.cells.length < 1 || cellLayout.cells.length > 7 ||
             cellLayout.widths.length !== cellLayout.cells.length ||
             cellLayout.widths.some(width => !Number.isFinite(width) || width <= 0) ||
-            (cellLayout.fontDots !== undefined && ![20, 21].includes(cellLayout.fontDots)) ||
+            (cellLayout.fontDots !== undefined && (!Number.isInteger(cellLayout.fontDots) || cellLayout.fontDots < 16 || cellLayout.fontDots > 21)) ||
             cellLayout.widths.reduce((sum, width) => sum + width, 0) > 376 - 3 * (cellLayout.cells.length - 1) ||
             (cellLayout.alignments && (cellLayout.alignments.length !== cellLayout.cells.length ||
                 cellLayout.alignments.some(value => !['L', 'C', 'R'].includes(value)))))) {
@@ -294,8 +294,8 @@ function HindiLineCanvas({ job, onCellLayout }: { job: RenderJob; onCellLayout: 
     // PixelRatio upscaling the captured bitmap lands on exactly widthDots.
     const pr = PixelRatio.get() || 1;
     const widthDip = job.widthDots / pr;
-    // Payment cells use 20 dots; table cells can use 21 when all rows fit.
-    // Remount the canvas for each job so repeated cell text is measured again.
+    // Compact entries use the largest size that fits, with a measured retry
+    // down to 16 dots. Remount each job so repeated cells are measured again.
     if (job.cellLayout) {
         const scale = job.widthDots / WIDTH_DOTS_58;
         return (
