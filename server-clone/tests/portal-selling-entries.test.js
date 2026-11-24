@@ -49,7 +49,7 @@ function fixture(rows, permitted = true) {
     vm.runInNewContext(fs.readFileSync(require.resolve('../routes/portal'), 'utf8'), { require: n => deps[n], module: { exports: {} }, console, Date, Number, String, Math, Set, Map, RegExp });
     return { queries, async request(query = {}) {
         const res = { statusCode: 200, status(n) { this.statusCode = n; return this; }, json(body) { this.body = body; return this; } };
-        await handlers['/selling-entries']({ portalPhone: '7489301982', query }, res);
+        await handlers['/selling-entries']({ portalPhone: '7489301982', portalIdentity: identity, query }, res);
         return res;
     } };
 }
@@ -99,7 +99,7 @@ test('selling dashboard exposes shift quantities, paid flag and stored payment d
     const deps = { express: { Router: () => router }, mongoose: { Types: { ObjectId }, isValidObjectId: s => /^[a-f0-9]{24}$/.test(String(s)) }, '../models/MilkCollection': {}, '../models/Payment': {}, '../models/Advance': {}, '../models/SellingEntry': sellingEntry, '../models/MemberPayment': memberPayment, '../models/SellingAdvance': advances, '../middleware/portal-auth': () => {}, '../lib/portalIdentity': { findPortalProfiles: async () => identity, publicPortalIdentity: () => ({ name: 'Customer', availableModules: ['selling'] }), toId: v => v ? String(v) : '', escapeRegExp: v => String(v) } };
     vm.runInNewContext(fs.readFileSync(require.resolve('../routes/portal'), 'utf8'), { require: n => deps[n], module: { exports: {} }, console, Date, Number, String, Math, Set, Map, RegExp });
     const res = { statusCode: 200, status(n) { this.statusCode = n; return this; }, json(body) { this.body = body; return this; } };
-    await handlers['/dashboard']({ portalPhone: '7489301982', query: { module: 'selling' } }, res);
+    await handlers['/dashboard']({ portalPhone: '7489301982', portalIdentity: identity, query: { module: 'selling' } }, res);
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.response.summary.currentBalance, 940);
     assert.equal(res.body.response.entries[0].morningQuantity, 5.125);

@@ -2,8 +2,8 @@ const express = require('express');
 const router = express.Router();
 const cache = require('../lib/cache');
 const { sendNinzaOtp, generate6DigitOtp } = require('../lib/ninzaSms');
-const { normalizePhone, findPortalProfiles, publicPortalIdentity } = require('../lib/portalIdentity');
-const { signPortalToken } = require('../lib/portalToken');
+const { normalizePhone, findPortalProfiles, publicPortalIdentity, portalDairyChoices, scopePortalIdentity } = require('../lib/portalIdentity');
+const { signPortalToken, signPortalSelectionToken, verifyPortalSelectionToken } = require('../lib/portalToken');
 const portalAuth = require('../middleware/portal-auth');
 
 // OTP state is kept in-process and, when available, mirrored to Upstash Redis.
@@ -184,14 +184,20 @@ router.post('/verify-otp', async (req, res) => {
             });
         }
 
-        const token = signPortalToken(phone);
+        const choices = portalDairyChoices(identity);
+        if (choices.length > 1) {
+            return res.json({
+                success: true,
+                message: 'Select your dairy.',
+                response: { selectionToken: signPortalSelectionToken(phone), dairies: choices },
+            });
+        }
+        const scoped = choices.length === 1 && scopePortalIdentity(identity, choices[0].id);
+        if (!scoped) return res.status(403).json({ success: false, code: 'PORTAL_PROFILE_NOT_FOUND', message: 'No linked dairy is available.' });
         return res.json({
             success: true,
             message: 'Login successful.',
-            response: {
-                token,
-                user: publicPortalIdentity(identity),
-            },
+            response: { token: signPortalToken(phone, choices[0].id), user: publicPortalIdentity(scoped) },
         });
     } catch (error) {
         console.error('[portal-auth] verify-otp error:', error);
@@ -202,10 +208,32 @@ router.post('/verify-otp', async (req, res) => {
     }
 });
 
+// The short-lived OTP-verified token permits only choosing a currently linked dairy.
+router.post('/select-dairy', async (req, res) => {
+    let selection;
+    try {
+        selection = verifyPortalSelectionToken(String(req.body?.selectionToken || ''));
+    } catch {
+        return res.status(401).json({ success: false, code: 'INVALID_SELECTION', message: 'Dairy selection expired. Please verify OTP again.' });
+    }
+    try {
+        const identity = await findPortalProfiles(selection.phone);
+        const owner = String(req.body?.dairyId || '');
+        const scoped = scopePortalIdentity(identity, owner);
+        if (!scoped) return res.status(403).json({ success: false, code: 'DAIRY_NOT_LINKED', message: 'This dairy is no longer linked to your number.' });
+        return res.json({ success: true, message: 'Login successful.', response: {
+            token: signPortalToken(selection.phone, owner), user: publicPortalIdentity(scoped),
+        } });
+    } catch (error) {
+        console.error('[portal-auth] select-dairy error:', error);
+        return res.status(500).json({ success: false, message: 'Could not select the dairy. Please try again.' });
+    }
+});
+
 // GET /api/portal/auth/session
 router.get('/session', portalAuth, async (req, res) => {
     try {
-        const identity = await findPortalProfiles(req.portalPhone);
+        const identity = req.portalIdentity;
         if (!hasAnyModule(identity)) {
             return res.status(403).json({
                 success: false,

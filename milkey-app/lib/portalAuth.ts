@@ -28,6 +28,18 @@ export interface PortalSession {
     user: PortalUser;
 }
 
+export interface PortalDairyChoice {
+    id: string;
+    name: string;
+    ownerName: string;
+    address: string;
+    modules: PortalModule[];
+}
+
+export type PortalLoginResult =
+    | { token: string; user: PortalUser; selectionToken?: never; dairies?: never }
+    | { selectionToken: string; dairies: PortalDairyChoice[]; token?: never; user?: never };
+
 export interface PortalApiResponse<T> {
     success: boolean;
     message?: string;
@@ -219,9 +231,16 @@ export const portalApi = {
     },
 
     verifyOtp: async (phone: string, otp: string) => {
-        return request<{ token: string; user: PortalUser }>('/portal/auth/verify-otp', {
+        return request<PortalLoginResult>('/portal/auth/verify-otp', {
             method: 'POST',
             body: JSON.stringify({ phone, otp }),
+        });
+    },
+
+    selectDairy: async (selectionToken: string, dairyId: string) => {
+        return request<{ token: string; user: PortalUser }>('/portal/auth/select-dairy', {
+            method: 'POST',
+            body: JSON.stringify({ selectionToken, dairyId }),
         });
     },
 

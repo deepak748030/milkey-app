@@ -10,7 +10,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { authApiNew } from '@/lib/milkeyApi';
 import { setAuthUser, clearAuth } from '@/lib/authStore';
-import { portalApi, setPortalSession, clearPortalSession } from '@/lib/portalAuth';
+import { portalApi, setPortalSession, clearPortalSession, PortalDairyChoice } from '@/lib/portalAuth';
 import { SuccessModal } from '@/components/SuccessModal';
 import { usePushNotifications } from '@/hooks/usePushNotifications';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
@@ -309,6 +309,9 @@ export default function AuthScreen() {
 
     // (Firebase phone-auth refs removed — OTP is handled by our server now.)
 
+    const [dairySelection, setDairySelection] = useState<{ token: string; dairies: PortalDairyChoice[] } | null>(null);
+    const [selectionError, setSelectionError] = useState('');
+    const [selectingDairy, setSelectingDairy] = useState(false);
     const [modalVisible, setModalVisible] = useState(false);
     const [modalTitle, setModalTitle] = useState('');
     const [modalMessage, setModalMessage] = useState('');
@@ -467,7 +470,10 @@ export default function AuthScreen() {
         try {
             if (loginMode === 'farmer_customer') {
                 const result = await portalApi.verifyOtp(phone, otp);
-                if (result.success && result.response) {
+                if (result.success && result.response?.selectionToken && result.response.dairies?.length) {
+                    setSelectionError('');
+                    setDairySelection({ token: result.response.selectionToken, dairies: result.response.dairies });
+                } else if (result.success && result.response?.token && result.response.user) {
                     await clearAuth();
                     await setPortalSession(result.response.token, result.response.user);
                     router.replace('/portal');
@@ -497,6 +503,27 @@ export default function AuthScreen() {
             showModal('Error', err?.message || 'Verification failed. Please try again.');
         } finally { setLoading(false); }
     }, [phone, otp, loginMode, expoPushToken, showModal]);
+
+    const handleSelectDairy = useCallback(async (dairyId: string) => {
+        if (!dairySelection || selectingDairy) return;
+        setSelectingDairy(true);
+        setSelectionError('');
+        try {
+            const result = await portalApi.selectDairy(dairySelection.token, dairyId);
+            if (result.success && result.response?.token && result.response.user) {
+                await clearAuth();
+                await setPortalSession(result.response.token, result.response.user);
+                setDairySelection(null);
+                router.replace('/portal');
+            } else {
+                setSelectionError(result.message || 'Could not select dairy. Please try again.');
+            }
+        } catch {
+            setSelectionError('Could not select dairy. Please check your connection and try again.');
+        } finally {
+            setSelectingDairy(false);
+        }
+    }, [dairySelection, selectingDairy]);
 
     const handleCompleteRegistration = useCallback(async () => {
         if (!name) { showModal('Error', 'Please enter your name'); return; }
@@ -821,6 +848,32 @@ export default function AuthScreen() {
         return (
             <ScreenWrapper>
                 <BackButton onPress={() => { setScreen('login'); setOtp(''); }} />
+                <Modal visible={!!dairySelection} transparent animationType="fade" onRequestClose={() => {
+                    if (!selectingDairy) { setDairySelection(null); setOtp(''); setScreen('login'); }
+                }}>
+                    <View style={{ flex: 1, justifyContent: 'center', padding: 20, backgroundColor: 'rgba(0,0,0,0.55)' }}>
+                        <View style={{ backgroundColor: colors.card, borderRadius: 18, padding: 18, maxHeight: '80%' }}>
+                            <Text accessibilityRole="header" style={{ color: colors.foreground, fontWeight: '800', fontSize: 19 }}>Select your dairy</Text>
+                            <Text style={{ color: colors.mutedForeground, fontSize: 13, marginTop: 6, marginBottom: 12 }}>Choose the dairy whose account you want to view.</Text>
+                            <ScrollView keyboardShouldPersistTaps="handled">
+                                {dairySelection?.dairies.map(dairy => (
+                                    <Pressable key={dairy.id} accessibilityRole="button" accessibilityLabel={`Select ${dairy.name}, ${dairy.ownerName}`} disabled={selectingDairy} onPress={() => handleSelectDairy(dairy.id)}
+                                        style={{ borderWidth: 1, borderColor: colors.primary + '55', borderRadius: 12, padding: 13, marginBottom: 10, opacity: selectingDairy ? 0.6 : 1 }}>
+                                        <Text style={{ color: colors.foreground, fontSize: 16, fontWeight: '800' }}>{dairy.name}</Text>
+                                        {dairy.ownerName !== dairy.name && <Text style={{ color: colors.mutedForeground, marginTop: 3 }}>Owner: {dairy.ownerName}</Text>}
+                                        {!!dairy.address && <Text style={{ color: colors.mutedForeground, marginTop: 3 }}>{dairy.address}</Text>}
+                                        <Text style={{ color: colors.primary, marginTop: 4, fontSize: 12 }}>{dairy.modules.map(module => module === 'collection' ? 'Collection' : 'Selling').join(' · ')}</Text>
+                                    </Pressable>
+                                ))}
+                            </ScrollView>
+                            {!!selectionError && <Text accessibilityRole="alert" style={{ color: '#c62828', marginTop: 5 }}>{selectionError}</Text>}
+                            {selectingDairy && <ActivityIndicator color={colors.primary} style={{ marginTop: 8 }} />}
+                            <Pressable disabled={selectingDairy} onPress={() => { setDairySelection(null); setOtp(''); setScreen('login'); }} style={{ alignSelf: 'center', padding: 10 }}>
+                                <Text style={{ color: colors.primary, fontWeight: '700' }}>Cancel and login again</Text>
+                            </Pressable>
+                        </View>
+                    </View>
+                </Modal>
                 <LogoHeader
                     title="Verify OTP"
                     subtitle={loginMode === 'farmer_customer' ? `Farmer / Customer OTP for +91 ${phone}` : `OTP sent to +91 ${phone}`}

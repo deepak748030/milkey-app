@@ -15,13 +15,13 @@ if (!SECRET) {
     console.warn('[portal-auth] JWT_SECRET is missing; using an ephemeral development secret');
 }
 
-function signPortalToken(phone) {
+function signPortalToken(phone, owner) {
     const normalized = String(phone || '').replace(/\D/g, '').slice(-10);
     if (!/^[6-9]\d{9}$/.test(normalized)) {
         throw new Error('Invalid portal phone');
     }
     return jwt.sign(
-        { kind: TOKEN_KIND, purpose: PURPOSE, phone: normalized },
+        { kind: TOKEN_KIND, purpose: PURPOSE, phone: normalized, ...(owner ? { owner: String(owner) } : {}) },
         SECRET,
         { expiresIn: process.env.PORTAL_JWT_EXPIRES_IN || '30d' }
     );
@@ -39,9 +39,27 @@ function verifyPortalToken(token) {
     return { ...decoded, phone };
 }
 
+const SELECTION_PURPOSE = 'portal_dairy_selection';
+
+function signPortalSelectionToken(phone) {
+    const normalized = String(phone || '').replace(/\D/g, '').slice(-10);
+    if (!/^[6-9]\d{9}$/.test(normalized)) throw new Error('Invalid portal phone');
+    return jwt.sign({ kind: TOKEN_KIND, purpose: SELECTION_PURPOSE, phone: normalized }, SECRET, { expiresIn: '10m' });
+}
+
+function verifyPortalSelectionToken(token) {
+    const decoded = jwt.verify(token, SECRET);
+    if (!decoded || decoded.kind !== TOKEN_KIND || decoded.purpose !== SELECTION_PURPOSE || !/^[6-9]\d{9}$/.test(decoded.phone || '')) {
+        throw new Error('Invalid selection token');
+    }
+    return decoded;
+}
+
 module.exports = {
     TOKEN_KIND,
     PURPOSE,
     signPortalToken,
     verifyPortalToken,
+    signPortalSelectionToken,
+    verifyPortalSelectionToken,
 };

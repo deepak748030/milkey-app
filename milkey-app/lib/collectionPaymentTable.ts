@@ -1,5 +1,4 @@
-import { left, twoCol } from './printFormat';
-import { compactPrintRow } from './compactPrint';
+import { left, twoCol, COLUMN_WIDTH_58 } from './printFormat';
 
 export interface CollectionPaymentRow {
     date: string;
@@ -12,9 +11,9 @@ export interface CollectionPaymentRow {
     amount: number;
 }
 
-const LABELS = ['Date/S', 'Qty', 'FAT', 'SNF', 'Rate', 'Bonus', 'Amt'];
-// Usable dots at 58mm: 384 minus side margins and the six column gaps.
-const CELL_BUDGET = 358;
+const LABELS = ['Date/S', 'Qty', 'Rate', 'Bonus', 'Amt'];
+
+export const COLLECTION_TABLE_TOO_WIDE = 'Milk entries do not fit at the normal printer font size. No slip was printed.';
 
 function dateShift(value: string, shift?: string): string {
     if (!value) return '-';
@@ -43,66 +42,51 @@ export function milkEntryDisplayNumber(value: number | null | undefined, showWho
 }
 
 export function collectionPaymentValues(row: CollectionPaymentRow): string[] {
-    return [dateShift(row.date, row.shift), milkEntryDisplayNumber(row.quantity), milkEntryDisplayNumber(row.fat),
-        milkEntryDisplayNumber(row.snf), milkEntryDisplayNumber(row.rate),
+    return [dateShift(row.date, row.shift), milkEntryDisplayNumber(row.quantity), milkEntryDisplayNumber(row.rate),
         row.bonusAmount != null && Number(row.bonusAmount) !== 0 ? milkEntryDisplayNumber(row.bonusAmount, false) : '', milkEntryDisplayNumber(row.amount)];
 }
 
-// Approximate condensed-font advances at 21 dots, with a safety margin.
-// Android's real onTextLayout measurement is the final authority: when needed,
-// the complete entries table retries at smaller sizes without dropping values.
-function estimatedWidth(text: string, fontDots = 20): number {
-    let width = 0;
-    for (const char of text) {
-        if (/[0-9]/.test(char)) width += 10;
-        else if (char === '.' || char === '/' || char === '-' || char === ':') width += 5.5;
-        else if (char === 'M' || char === 'W') width += 16;
-        else if (/[A-Z]/.test(char)) width += 11;
-        else if (char === ' ') width += 5;
-        else width += 9.5;
+/** Widths are measured in native printer character columns, not bitmap dots. */
+type CollectionTotals = { qty: string; rate: string; amount: string };
+
+export function collectionPaymentWidths(rows: string[][], totals?: CollectionTotals): number[] {
+    const widths = LABELS.map((label, i) => Math.max(label.length, ...rows.map(row => (row[i] || '').length)));
+    if (totals) {
+        widths[2] = Math.max(widths[2], totals.rate.length);
+        widths[4] = Math.max(widths[4], totals.amount.length);
     }
-    return Math.ceil(width * fontDots / 21 + 5.5);
-}
-
-/** Calculate shared proportional column widths for the entries table. */
-export function collectionPaymentWidths(rows: string[][], fontDots = 20): number[] {
-    let widths = LABELS.map(label => estimatedWidth(label, fontDots));
-    for (const row of rows) {
-        const candidate = widths.map((w, i) => Math.max(w, estimatedWidth(row[i] || '', fontDots)));
-        if (candidate.reduce((sum, w) => sum + w, 0) <= CELL_BUDGET) widths = candidate;
+    if (widths.reduce((sum, width) => sum + width, 0) + widths.length - 1 > COLUMN_WIDTH_58) {
+        throw new Error(COLLECTION_TABLE_TOO_WIDE);
     }
-    const remaining = CELL_BUDGET - widths.reduce((sum, w) => sum + w, 0);
-    // Give spare width to each cell for font differences and alignment.
-    return widths.map((w, i) => w + Math.floor(remaining / widths.length) + (i < remaining % widths.length ? 1 : 0));
+    return widths;
 }
 
-function fallback(values: string[]): string {
-    return twoCol(`${LABELS[0]}: ${values[0]}`, `${LABELS[1]}: ${values[1]}`)
-        + twoCol(`${LABELS[2]}: ${values[2]}`, `${LABELS[3]}: ${values[3]}`)
-        + twoCol(`${LABELS[4]}: ${values[4]}`, `${LABELS[5]}: ${values[5]}`)
-        + twoCol(`${LABELS[6]}:`, values[6]);
+function tableLine(cells: string[], widths: number[]): string {
+    return cells.map((value, i) => i === 0 ? value.padEnd(widths[i]) : value.padStart(widths[i])).join(' ');
 }
 
-/** Keep all seven columns together, shrinking only this table if needed. */
-export function collectionPaymentTable(rows: CollectionPaymentRow[]): string {
+/** Print the five aligned columns in the same native font as Payment Slip. */
+export function collectionPaymentTable(rows: CollectionPaymentRow[], totals?: CollectionTotals): string {
     const values = rows.map(collectionPaymentValues);
-    // Pick the largest size that the estimator expects to fit every row. Very
-    // wide values are still measured on-device; if even 16 dots cannot fit,
-    // the joint print fails safely rather than silently changing its format.
-    const fitsAt = (fontDots: number) => LABELS.map((label, i) => values.reduce(
-        (width, row) => Math.max(width, estimatedWidth(row[i] || '', fontDots)), estimatedWidth(label, fontDots)))
-        .reduce((sum, width) => sum + width, 0) <= CELL_BUDGET;
-    let fontDots = 21;
-    while (fontDots > 16 && !fitsAt(fontDots)) fontDots--;
-    const widths = collectionPaymentWidths(values, fontDots);
-    const headerFallback = left('Date/S Qty FAT SNF Rate') + left('Bonus Amt');
-    const encodedRow = (cells: string[], fallbackPayload: string) =>
-        compactPrintRow(cells.join(' | '), fallbackPayload, true, { cells, widths, fontDots });
-    let payload = encodedRow(LABELS, headerFallback);
-    for (const row of values) {
-        payload += encodedRow(row, fallback(row));
+    const widths = collectionPaymentWidths(values, totals);
+    return [LABELS, ...values].map(cells => left(tableLine(cells, widths))).join('');
+}
+
+/** Place totals under Qty, Rate and Amt using the same native column edges. */
+export function collectionPaymentTotals(rows: CollectionPaymentRow[], qty: string, rate: string, amount: string): string {
+    const widths = collectionPaymentWidths(rows.map(collectionPaymentValues), { qty, rate, amount });
+    const qtyEnd = widths[0] + 1 + widths[1];
+    const rateEnd = qtyEnd + 1 + widths[2];
+    const amountEnd = widths.reduce((sum, width) => sum + width, 0) + widths.length - 1;
+    const rateStart = rateEnd - rate.length;
+    const amountStart = amountEnd - amount.length;
+    if (qty.length > qtyEnd || rateStart < qtyEnd + 1 || amountStart < rateEnd + 1) {
+        throw new Error(COLLECTION_TABLE_TOO_WIDE);
     }
-    return payload;
+    const line = ' '.repeat(qtyEnd - qty.length) + qty
+        + ' '.repeat(rateStart - qtyEnd) + rate
+        + ' '.repeat(amountStart - rateEnd) + amount;
+    return left(line);
 }
 
 /** Keep the complete native-size equation on one line where possible,

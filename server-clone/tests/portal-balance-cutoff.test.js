@@ -12,6 +12,11 @@ function matches(doc, query) {
     return Object.entries(query).every(([key, condition]) => {
         if (key === '$or') return condition.some(q => matches(doc, q));
         if (key === '$and') return condition.every(q => matches(doc, q));
+        if (key === '$expr') {
+            assert.equal(condition.$gt[0].$ifNull[0], '$amount');
+            assert.equal(condition.$gt[1].$ifNull[0], '$settledAmount');
+            return (doc.amount ?? 0) > (doc.settledAmount ?? 0);
+        }
         const actual = doc[key];
         if (!condition || typeof condition !== 'object' || condition instanceof Date || condition instanceof ObjectId) return val(actual) === val(condition);
         return Object.entries(condition).every(([op, expected]) => {
@@ -88,7 +93,7 @@ function fixture({ module, links, entries, payments, advances = [] }) {
     vm.runInNewContext(fs.readFileSync(require.resolve('../routes/portal'), 'utf8'), { require: n => { if (!(n in deps)) throw Error(n); return deps[n]; }, module: { exports: {} }, console, Date, Number, String, Math, Set, Map, RegExp });
     return async () => {
         const res = { statusCode: 200, status(n) { this.statusCode = n; return this; }, json(data) { this.body = data; return this; } };
-        await handlers['/dashboard']({ portalPhone: 'verified', query: { module, tzOffsetMinutes: '330' } }, res);
+        await handlers['/dashboard']({ portalPhone: 'verified', portalIdentity: identity, query: { module, tzOffsetMinutes: '330' } }, res);
         assert.equal(res.statusCode, 200);
         return res.body.response;
     };
