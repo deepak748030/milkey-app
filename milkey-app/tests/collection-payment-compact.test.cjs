@@ -53,24 +53,30 @@ test('photo settlement has all rows, compact milk equation and unchanged saved p
     assert.equal(JSON.stringify({data,payment}),before);
 });
 
-test('oversized records use complete labelled rows without losing values', () => {
+test('extreme records remain complete in the table and stop safely if they cannot fit', async () => {
     const enormous={...data[0],quantity:12345678.123,fat:12.3456,rate:1234567.89,bonusAmount:90000.25,amount:12345678901.25};
-    const payload=collectionPaymentTable([enormous]);
-    assert.equal(encodedRows(payload).length,1); // only heading
-    for (const value of ['12345678.123','12.3456','1234567.89','90000.25','12345678901.25']) assert.ok(payload.includes(value));
-    assert.match(payload,/Amount:/);
+    const payload=buildJointCollectionPaymentSlipPayload(payment,[enormous],{});
+    const rows=encodedRows(payload);
+    assert.equal(rows.length,2);
+    assert.equal(rows[0].layout.fontDots,16);
+    assert.deepEqual(rows[1].layout.cells,[...collectionPaymentValues(enormous)]);
+    await assert.rejects(()=>expandCompactPrintRows(payload,async(_text,_bold,layout)=>{
+        if(layout.cells.length===7 && layout.cells.includes('12345678901.25')) throw Error('cell cannot fit');
+        return 'data:image/png;base64,row';
+    }),/Unable to prepare the milk entries table/);
 });
 
-test('whole joint slip uses uniform bitmap rows and falls back without losing values', async () => {
+test('only the entries section uses compact bitmaps and a failed table stops printing', async () => {
     const payload=buildJointCollectionPaymentSlipPayload(payment,data,{}), captured=[];
     const rendered=await expandCompactPrintRows(payload,async (text,bold,layout)=>{captured.push({text,bold,layout});return 'data:image/png;base64,dGVzdA==';});
-    assert.equal(captured.length,19); assert.ok(captured.every(row=>row.bold && row.layout));
-    assert.ok(captured.some(row=>row.layout.cells.join(' ').includes('Milk Amount')));
-    assert.ok(captured.some(row=>row.layout.cells.join(' ').includes('Prem Singh')));
+    assert.equal(captured.length,7); assert.ok(captured.every(row=>row.bold && row.layout));
     assert.ok(captured.some(row=>row.layout.cells.length===7));
-    assert.doesNotMatch(rendered,/<compact>|<uniform-slip>/); assert.equal((rendered.match(/<img>/g)||[]).length,19);
+    assert.ok(!captured.some(row=>row.layout.cells.join(' ').includes('Milk Amount')));
+    assert.ok(!captured.some(row=>row.layout.cells.join(' ').includes('Prem Singh')));
+    assert.match(rendered,/\[L\]Name :  Prem Singh\n/);
+    assert.match(rendered,/\[C\]<b>Payment Slip :<\/b>\n\[L\]Last Payment :/);
+    assert.doesNotMatch(rendered,/<compact>|<compact-section|<uniform-slip>/); assert.equal((rendered.match(/<img>/g)||[]).length,7);
     await assert.rejects(() => expandCompactPrintRows(payload,async()=>{throw Error('capture failed');}), /Unable to prepare the milk entries table/);
-    // Standalone table payloads retain the existing data-preserving fallback.
     const fallback=await expandCompactPrintRows(collectionPaymentTable(data),async()=>{throw Error('capture failed');});
     assert.doesNotMatch(fallback,/<compact>/);
     for(const value of ['13/11-M','13/11-E','14/11-E','14/11-M','297.5','520','65','612']) assert.ok(fallback.includes(value),value);
@@ -85,8 +91,8 @@ test('real Bluetooth preprocessing renders English compact rows and safely falls
     const payload=buildJointCollectionPaymentSlipPayload(payment,data,{});
     mod.exports.setTestPush(job=>{captured.push(job);job.resolve('data:image/png;base64,dGVzdA==');});
     const rendered=await mod.exports.preprocessPayloadForDevanagari(payload,58);
-    assert.equal(captured.length,19); assert.ok(captured.every(job=>job.compact && job.cellLayout && job.widthDots===384 && job.bold));
-    assert.doesNotMatch(rendered,/<compact>|<uniform-slip>/); assert.equal((rendered.match(/<img>/g)||[]).length,19);
+    assert.equal(captured.length,7); assert.ok(captured.every(job=>job.compact && job.cellLayout && job.widthDots===384 && job.bold));
+    assert.doesNotMatch(rendered,/<compact>|<uniform-slip>/); assert.equal((rendered.match(/<img>/g)||[]).length,7);
     mod.exports.setTestPush(null);
     // Different values avoid the renderer cache, exercising capture failure.
     const missing=await mod.exports.preprocessPayloadForDevanagari(collectionPaymentTable([{...data[0],quantity:7.33}]),58);
@@ -118,7 +124,7 @@ test('reference receipt columns, blank bonus, totals and payment section stay in
     assert.deepEqual(cells(rows[3]),['06/10-M','2.0','2.0','2.0','2.0','36','145.31']);
     assert.ok(rows.every(row=>row.layout.widths.reduce((sum,w)=>sum+w,0)===358));
     assert.match(payload,/Date :  01\/10\/26 - 10\/10\/26/);
-    assert.match(payload,/<\/compact>\n\n\[L\]6\.00 L\[C\]54\.22\[R\]325\.31\n\[L\]\.\.+\n\[C\]<b>Payment Slip/);
+    assert.match(payload,/<\/compact>\n\n\[L\]6\.00 L\[C\]54\.22\[R\]325\.31\n\[L\]<compact-section-end>\n\[L\]\.\.+\n\[C\]<b>Payment Slip/);
     const order=['Last Payment :[R]0','2605 + 0 = -3921','Advance / Product :[R]500','Total Payable :[R]500','Paid Amount :[R]-374','Closing Bal :</b>[R]<b>-126.50'];
     let position=0; for(const part of order){position=payload.indexOf(part,position);assert.notEqual(position,-1,part);position+=part.length;}
     assert.deepEqual([...collectionPaymentValues({...photoRows[0],quantity:2.345,fat:2.125,amount:150.456})].slice(1,4), ['2.345','2.125','2.0']);
@@ -176,89 +182,71 @@ test('cell canvas uses larger 20-dot bold condensed font and reports wrapped tex
     assert.deepEqual(measurements,[[0,true],[1,false],[2,false]]);
 });
 
-test('one non-table capture failure no longer converts every entry into multi-line details', async () => {
+test('entries heading capture failure does not convert the table into multi-line details', async () => {
     const payload=buildJointCollectionPaymentSlipPayload(payment,data,{dairyName:'Madhusudan',address:'Jhalmuri'});
     assert.ok(payload.startsWith('[L]<uniform-slip>\n'));
-    const table=[]; let calls=0;
+    const table=[];
     const out=await expandCompactPrintRows(payload,async(_text,_bold,layout)=>{
-        calls++;
-        if(calls===4) throw new Error('cannot capture farmer line');
+        if(layout.cells[0]===': Milk Entries :') throw new Error('cannot capture heading');
         if(layout.cells.length===7) table.push(layout.cells);
         return 'data:image/png;base64,dGVzdA==';
     });
     assert.equal(table.length,data.length+1);
     assert.deepEqual(table[0],['Date/S','Qty','FAT','SNF','Rate','Bonus','Amount']);
-    assert.doesNotMatch(out,/<compact>|<uniform-slip>|Date\/S: 13\/11/);
-    assert.ok(out.includes('<img>'));
+    assert.doesNotMatch(out,/<compact>|<compact-section|<uniform-slip>|Date\/S: 13\/11/);
+    assert.ok(out.includes('[C]<b>: Milk Entries :</b>'));
 });
 
-test('all text in the joint slip has the same 20-dot canvas style and preserves column alignment', async () => {
+test('only the entries section uses bitmap cells and keeps the existing table and totals sizes', async () => {
     const payload=buildJointCollectionPaymentSlipPayload(payment,data,{dairyName:'Madhusudan',address:'Jhalmuri'});
     const layouts=[];
-    await expandCompactPrintRows(payload,async (_text,_bold,layout)=>{layouts.push(layout);return 'data:image/png;base64,dGVzdA==';});
-    const file=path.join(__dirname,'../lib/hindiPrintRenderer.tsx');
-    const js=ts.transpileModule(fs.readFileSync(file,'utf8'),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React,esModuleInterop:true}}).outputText + '\nmodule.exports.testCanvas = HindiLineCanvas;';
-    const mod={exports:{}},react={createElement:(type,props,...children)=>({type,props:props||{},children})};
-    const req=name=>name==='./compactPrint'?load(name):name==='react-native'?{Platform:{OS:'android'},View:'View',Text:'Text',PixelRatio:{get:()=>2}}:name==='react'?react:{};
-    vm.runInNewContext(js,{module:mod,exports:mod.exports,require:req,console,Promise,JSON,String,RegExp,Map,Error});
+    const out=await expandCompactPrintRows(payload,async (_text,_bold,layout)=>{layouts.push(layout);return 'data:image/png;base64,dGVzdA==';});
     assert.ok(layouts.some(x=>x.cells.length===1));
-    assert.ok(layouts.some(x=>x.cells.length===2));
     assert.ok(layouts.some(x=>x.cells.length===3));
-    assert.ok(layouts.some(x=>x.cells.length===7));
-    for(const layout of layouts){
-        const canvas=mod.exports.testCanvas({job:{widthDots:384,cellLayout:layout},onCellLayout:()=>{}});
-        assert.equal(canvas.props.style.width,192);
-        for(const cell of canvas.children[0]) {
-            assert.equal(cell.props.style.fontSize*2,layout.fontDots || 20);
-            assert.equal(cell.props.style.fontWeight,layout.cells.length===7 ? '600' : '700');
-            assert.equal(cell.props.style.fontFamily,'sans-serif-condensed');
-            assert.equal(cell.props.allowFontScaling,false);
-        }
-    }
+    assert.equal(layouts.filter(x=>x.cells.length===7).length,5);
     const summary=layouts.find(x=>x.cells.length===3 && x.cells[0].includes('14.80'));
     assert.deepEqual(summary.alignments,['R','R','R']);
     assert.deepEqual(summary.widths,[126,174,70]);
-    const paid=layouts.find(x=>x.cells[0].includes('Paid Amount'));
-    assert.deepEqual(paid.alignments,['L','R']);
+    assert.ok(!layouts.some(x=>x.cells.some(cell=>/Paid Amount|Prem Singh|Madhusudan/i.test(cell))));
+    assert.match(out,/\[C\]<b>MADHUSUDAN<\/b>\n\[C\]Jhalmuri\n/);
+    assert.match(out,/\[L\]Address :  Jhalmuri\n/);
+    assert.match(out,/\[L\]Paid Amount :\[R\]1500\n/);
 });
 
-test('Hindi payment text also uses shared cells and other slip types remain unchanged', async () => {
+test('Hindi outside the entries section is rendered by the regular Devanagari path', async () => {
     const p={...payment,farmer:{code:'11',name:'प्रेम सिंह'}};
     const payload=buildJointCollectionPaymentSlipPayload(p,data,{dairyName:'दुग्ध डेयरी'});
-    const jobs=[];
-    const result=await expandCompactPrintRows(payload,async (_text,bold,layout)=>{jobs.push({bold,layout});return 'data:image/png;base64,dGVzdA==';});
-    assert.ok(jobs.some(job=>job.bold && job.layout.cells.some(cell=>cell.includes('प्रेम सिंह'))));
-    assert.ok(jobs.some(job=>job.bold && job.layout.cells.some(cell=>cell.includes('दुग्ध डेयरी'))));
-    assert.doesNotMatch(result,/प्रेम|दुग्ध|<uniform-slip>/);
+    const file=path.join(__dirname,'../lib/hindiPrintRenderer.tsx');
+    const js=ts.transpileModule(fs.readFileSync(file,'utf8'),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React,esModuleInterop:true}}).outputText + '\nmodule.exports.setTestPush = fn => { pushJob = fn; };';
+    const mod={exports:{}},jobs=[];
+    const req=name=>name==='./compactPrint'?load(name):name==='react-native'?{Platform:{OS:'android'},View:'View',Text:'Text',PixelRatio:{get:()=>2}}:name==='react'?{}:{};
+    vm.runInNewContext(js,{module:mod,exports:mod.exports,require:req,console,Promise,JSON,String,RegExp,Map,Error});
+    mod.exports.setTestPush(job=>{jobs.push(job);job.resolve('data:image/png;base64,dGVzdA==');});
+    const out=await mod.exports.preprocessPayloadForDevanagari(payload,58);
+    assert.ok(jobs.some(job=>!job.compact && job.text.includes('प्रेम सिंह')));
+    assert.ok(jobs.some(job=>!job.compact && job.text.includes('दुग्ध डेयरी')));
+    assert.ok(jobs.some(job=>job.compact && job.cellLayout.cells.length===7));
+    assert.doesNotMatch(out,/प्रेम|दुग्ध|<uniform-slip>|<compact-section/);
     const selling=load('./slipPrint').buildSellingPaymentSlipPayload({date:'2026-11-14',member:{name:'Prem'},totalSellAmount:10,amount:5},{});
     assert.doesNotMatch(selling,/<uniform-slip>/);
     assert.equal(await expandCompactPrintRows(selling,async()=>{throw Error('not expected');}),selling);
 });
 
-test('reference positions farmer values, totals and milk calculation without changing data', async () => {
-    const p={farmer:{code:'01',name:'Premveer Singh'},date:'2026-10-10T12:00:00',periodStart:'2026-10-01T12:00:00',periodEnd:'2026-10-10T12:00:00',previousBalance:0,entriesAmount:2605,extraMilkAmount:0,totalMilkAmount:-3921,totalAdvanceDeduction:500,netPayable:500,amount:-374,closingBalance:-126.5};
-    const photoRows=[
-        {date:'2026-10-06T12:00:00',shift:'morning',quantity:2,fat:2,snf:2,rate:2,bonusAmount:25,amount:150},
-        {date:'2026-10-06T12:00:00',shift:'morning',quantity:2,fat:2,snf:2,rate:2,bonusAmount:0,amount:30},
-        {date:'2026-10-06T12:00:00',shift:'morning',quantity:2,fat:2,snf:2,rate:2,bonusAmount:36,amount:145.31},
-    ];
-    const original=JSON.stringify({p,photoRows});
-    const payload=buildJointCollectionPaymentSlipPayload(p,photoRows,{dairyName:'Madhusudan',address:'Aligarh , Utter Predesh , India',mobileNumber:'9027599139'});
+test('reference farmer and payment sections use native text while totals keep compact alignment', async () => {
+    const p={...payment,farmer:{code:'01',name:'Premveer Singh'},entriesAmount:2605,extraMilkAmount:0,totalMilkAmount:-3921,totalAdvanceDeduction:500,netPayable:500,amount:-374,closingBalance:-126.5};
+    const rows=[{date:'2026-10-06T12:00:00',shift:'morning',quantity:2,fat:2,snf:2,rate:2,bonusAmount:25,amount:150},
+      {date:'2026-10-06T12:00:00',shift:'morning',quantity:2,fat:2,snf:2,rate:2,amount:30},
+      {date:'2026-10-06T12:00:00',shift:'morning',quantity:2,fat:2,snf:2,rate:2,bonusAmount:36,amount:145.31}];
+    const original=JSON.stringify({p,rows});
+    const payload=buildJointCollectionPaymentSlipPayload(p,rows,{dairyName:'Madhusudan',address:'Jhalmuri'});
     const layouts=[];
-    await expandCompactPrintRows(payload,async (_text,_bold,layout)=>{layouts.push(layout); return 'data:image/png;base64,dGVzdA==';});
-    for(const [label,value] of [['Code :','01'],['Name :','Premveer Singh'],['Date :','01/10/26 - 10/10/26'],['Address :','Aligarh , Utter Predesh , India']]) {
-        const row=layouts.find(x=>x.cells[0]===label);
-        assert.ok(row,label); assert.deepEqual(row.cells,[label,value]); assert.deepEqual(row.widths,[90,283]); assert.deepEqual(row.alignments,['L','L']);
-    }
+    const out=await expandCompactPrintRows(payload,async (_text,_bold,layout)=>{layouts.push(layout); return 'data:image/png;base64,dGVzdA==';});
+    for(const text of ['[L]Code :  01','[L]Name :  Premveer Singh','[L]Address :  Jhalmuri','[L]Last Payment :[R]-50','[L]Advance / Product :[R]500','[L]Total Payable :[R]500','[L]Paid Amount :[R]-374','[L]<b>Closing Bal :</b>[R]<b>-126.50']) assert.ok(out.includes(text),text);
+    assert.match(out,/\[L\]Milk Amount\s*: +2605 \+ 0 = -3921\n/);
     const summary=layouts.find(x=>x.cells[0]==='6.00 L');
     assert.deepEqual(summary.cells,['6.00 L','54.22','325.31']);
     assert.deepEqual(summary.widths,[126,174,70]); assert.deepEqual(summary.alignments,['R','R','R']);
-    const equation=layouts.find(x=>x.cells[0]==='Milk Amount :');
-    assert.deepEqual(equation.cells,['Milk Amount :','2605 + 0 =','-3921']);
-    assert.deepEqual(equation.widths,[130,164,76]); assert.deepEqual(equation.alignments,['L','R','R']);
-    const indexes=['Last Payment :','Milk Amount :','Advance / Product :','Total Payable :','Paid Amount :','Closing Bal :'].map(label=>layouts.findIndex(row=>row.cells[0]===label));
-    assert.ok(indexes.every(index=>index>=0)); assert.deepEqual(indexes,[...indexes].sort((a,b)=>a-b));
-    assert.equal(JSON.stringify({p,photoRows}),original);
+    assert.equal(JSON.stringify({p,rows}),original);
 });
 
 test('six-row reference receipt preserves every section, separator and recorded value', async () => {
@@ -274,10 +262,10 @@ test('six-row reference receipt preserves every section, separator and recorded 
     const rule='[L]'+'.'.repeat(32);
     assert.ok(payload.includes(rule+'\n[L]Code :  01\n'));
     assert.equal(ordered.filter(row=>row===rule).length,5);
-    assert.deepEqual(ordered.slice(0,5),[['MADHUSUDAN'],['Aligarh , Utter Predesh , India'],['PH: 9027599139'],rule,['Code :','01']]);
+    assert.deepEqual(ordered.slice(0,5),['[C]<b>MADHUSUDAN</b>','[C]Aligarh , Utter Predesh , India','[C]PH: 9027599139',rule,'[L]Code :  01']);
     const tableHeader=ordered.findIndex(row=>Array.isArray(row) && row[0]==='Date/S');
     const entryHeading=ordered.findIndex(row=>Array.isArray(row) && row[0]===': Milk Entries :');
-    const paymentHeading=ordered.findIndex(row=>Array.isArray(row) && row[0]==='Payment Slip :');
+    const paymentHeading=ordered.indexOf('[C]<b>Payment Slip :</b>');
     assert.ok(entryHeading<tableHeader && tableHeader<paymentHeading);
     assert.deepEqual(ordered[tableHeader],['Date/S','Qty','FAT','SNF','Rate','Bonus','Amount']);
     rows.forEach((row,i)=>assert.deepEqual(ordered[tableHeader+1+i],[...collectionPaymentValues(row)]));
@@ -286,12 +274,12 @@ test('six-row reference receipt preserves every section, separator and recorded 
     assert.deepEqual(ordered[tableHeader+7],['12.00 L','54.22','650.62']);
     assert.equal(ordered[tableHeader+8],rule);
     assert.deepEqual(ordered.slice(paymentHeading+1,paymentHeading+6),[
-        ['Last Payment :','0'],['Milk Amount :','2605 + 0 =','-3921'],['Advance / Product :','500'],['Total Payable :','500'],['Paid Amount :','-374'],
+        '[L]Last Payment :[R]0','[L]Milk Amount :   2605 + 0 = -3921','[L]Advance / Product :[R]500','[L]Total Payable :[R]500','[L]Paid Amount :[R]-374',
     ]);
     assert.equal(ordered[paymentHeading+6],rule);
-    assert.deepEqual(ordered[paymentHeading+7],['Closing Bal :','-126.50']);
+    assert.equal(ordered[paymentHeading+7],'[L]<b>Closing Bal :</b>[R]<b>-126.50</b>');
     assert.equal(ordered[paymentHeading+8],rule);
-    assert.deepEqual(ordered[paymentHeading+9],['Thank You !']);
+    assert.equal(ordered[paymentHeading+9],'[C]Thank You !');
     assert.ok(jobs.every(job=>job.bold && job.layout.cells.length===job.layout.widths.length));
 });
 
@@ -449,4 +437,43 @@ test('slip screen distinguishes empty snapshots and successful lookups from erro
     assert.equal(await run(payment,{success:true,response:{data:[data[0]]}},fail),'ready');
     assert.match(source,/if \(!payment \|\| !canOutputSlip\(\)\) return;/);
     assert.match(source,/entriesStatus === 'error'[\s\S]*?onPress=\{fetchData\}/);
+});
+
+test('larger entry values shrink only the table while header and payment remain identical', async () => {
+    const settings={dairyName:'Madhusudan',address:'Jhalmuri',mobileNumber:'7489301982',extraInfo:'Yes !'};
+    const wide={date:'2026-11-15',quantity:123.45,fat:12.34,snf:8.79,rate:123.45,bonusAmount:123.45,amount:12345.67};
+    const usual=buildJointCollectionPaymentSlipPayload(payment,[data[0]],settings);
+    const larger=buildJointCollectionPaymentSlipPayload(payment,[wide],settings);
+    const tableRows=encodedRows(larger);
+    assert.ok(tableRows[0].layout.fontDots < 20);
+    assert.ok(tableRows[0].layout.fontDots >= 16);
+    assert.deepEqual(tableRows[1].layout.cells,[...collectionPaymentValues(wide)]);
+    const render=async payload=>expandCompactPrintRows(payload,async()=> 'data:image/png;base64,row');
+    const normalOut=await render(usual), wideOut=await render(larger);
+    const rule='[L]'+'.'.repeat(32)+'\n';
+    const boundaries=out=>{
+        const first=out.indexOf(rule,out.indexOf(rule)+rule.length);
+        const afterEntries=out.indexOf(rule,first+rule.length);
+        return [out.slice(0,first+rule.length),out.slice(afterEntries)];
+    };
+    assert.deepEqual(boundaries(normalOut),boundaries(wideOut));
+    assert.doesNotMatch(wideOut,/<compact-section|<uniform-slip>/);
+});
+
+test('device font measurement retries the whole table below 20 dots without changing other sections', async () => {
+    const payload=buildJointCollectionPaymentSlipPayload(payment,data,{dairyName:'Madhusudan'});
+    const attempts=[];
+    const output=await expandCompactPrintRows(payload,async(_text,_bold,layout)=>{
+        if(layout.cells.length===7) {
+            attempts.push(layout.fontDots);
+            if(layout.fontDots>18) throw Error('wrapped on device');
+            return 'data:image/png;base64,table18';
+        }
+        return 'data:image/png;base64,section';
+    });
+    assert.ok(attempts.includes(20) && attempts.includes(19));
+    assert.equal(attempts.filter(x=>x===18).length,data.length+1);
+    assert.equal((output.match(/base64,table18/g)||[]).length,data.length+1);
+    assert.match(output,/\[C\]<b>MADHUSUDAN<\/b>/);
+    assert.match(output,/\[L\]Paid Amount :\[R\]1500/);
 });

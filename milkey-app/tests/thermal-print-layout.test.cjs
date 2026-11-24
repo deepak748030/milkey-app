@@ -94,8 +94,8 @@ test('joint settlement slip fits 58mm and prints the saved payment values', () =
     assert.deepEqual(compact[1].layout.cells, ['23/11-E','5.0','0.0','0.0','60.0','','300.00']);
     assert.deepEqual(compact[2].layout.cells, ['23/11-M','6.5','0.0','0.0','60.0','','390.00']);
     const divider = '[L]' + '.'.repeat(32) + '\n';
-    assert.ok(payload.includes('</compact>\n' + divider + '[C]<b>: Milk Entries :</b>\n[L]<compact>'));
-    assert.ok(payload.includes(encodeURIComponent('Jhalmuri')));
+    assert.ok(payload.includes('[L]Address :  Jhalmuri\n' + divider + '[L]<compact-section-start>\n[C]<b>: Milk Entries :</b>\n[L]<compact>'));
+    assert.ok(payload.includes('[L]Address :  Jhalmuri'));
     assert.ok(payload.includes('</compact>\n\n[L]11.50 L[C]60.00[R]690.00\n'));
     assert.doesNotMatch(payload, /Total Qty|Average Rate|Total Amount/);
     assert.ok(payload.includes('[L]<b>Closing Bal :</b>[R]<b>-900</b>\n' + divider));
@@ -172,7 +172,7 @@ test('receipt sections have intentional gaps while adjacent item rows stay evenl
     const payload = builders.buildJointCollectionPaymentSlipPayload(p, rows, {});
     assert.match(compactRows(payload)[1].text, /23\/11-E/);
     assert.match(compactRows(payload)[2].text, /23\/11-M/);
-    assert.match(payload, /<\/compact>\n\n\[L\]10\.00 L\[C\]10\.00\[R\]100\.00\n\[L\]\.\.+\n\[C\]<b>Payment Slip/);
+    assert.match(payload, /<\/compact>\n\n\[L\]10\.00 L\[C\]10\.00\[R\]100\.00\n\[L\]<compact-section-end>\n\[L\]\.\.+\n\[C\]<b>Payment Slip/);
     checkWidths(payload);
 });
 

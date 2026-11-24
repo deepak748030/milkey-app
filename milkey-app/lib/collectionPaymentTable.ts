@@ -40,8 +40,8 @@ export function collectionPaymentValues(row: CollectionPaymentRow): string[] {
 }
 
 // Approximate condensed-font advances at 21 dots, with a safety margin.
-// Android's real onTextLayout measurement is the final authority: if a cell
-// wraps, the whole table retries at 20 dots without dropping any values.
+// Android's real onTextLayout measurement is the final authority: when needed,
+// the complete entries table retries at smaller sizes without dropping values.
 function estimatedWidth(text: string, fontDots = 20): number {
     let width = 0;
     for (const char of text) {
@@ -55,8 +55,7 @@ function estimatedWidth(text: string, fontDots = 20): number {
     return Math.ceil(width * fontDots / 21 + 5.5);
 }
 
-/** Calculate shared proportional column widths. Unusually wide rows do not
- * force all the other rows to shrink; those rows print as labelled details. */
+/** Calculate shared proportional column widths for the entries table. */
 export function collectionPaymentWidths(rows: string[][], fontDots = 20): number[] {
     let widths = LABELS.map(label => estimatedWidth(label, fontDots));
     for (const row of rows) {
@@ -75,29 +74,30 @@ function fallback(values: string[]): string {
         + twoCol(`${LABELS[6]}:`, values[6]);
 }
 
-/** Seven aligned, heavier 20-dot cells instead of a tiny 13-dot bitmap.
- * Any values that cannot fit safely print as complete labelled rows. */
+/** Keep all seven columns together, shrinking only this table if needed. */
 export function collectionPaymentTable(rows: CollectionPaymentRow[]): string {
     const values = rows.map(collectionPaymentValues);
-    // Use a slightly larger table only when every recorded value can fit at
-    // that size. Actual device layout is checked before printing as well.
-    const requiredAt21 = LABELS.map((label, i) => values.reduce(
-        (width, row) => Math.max(width, estimatedWidth(row[i] || '', 21)), estimatedWidth(label, 21)));
-    const fontDots = requiredAt21.reduce((sum, width) => sum + width, 0) <= CELL_BUDGET ? 21 : 20;
+    // Pick the largest size that the estimator expects to fit every row. Very
+    // wide values are still measured on-device; if even 16 dots cannot fit,
+    // the joint print fails safely rather than silently changing its format.
+    const fitsAt = (fontDots: number) => LABELS.map((label, i) => values.reduce(
+        (width, row) => Math.max(width, estimatedWidth(row[i] || '', fontDots)), estimatedWidth(label, fontDots)))
+        .reduce((sum, width) => sum + width, 0) <= CELL_BUDGET;
+    let fontDots = 21;
+    while (fontDots > 16 && !fitsAt(fontDots)) fontDots--;
     const widths = collectionPaymentWidths(values, fontDots);
     const headerFallback = left('Date/S Qty FAT SNF Rate') + left('Bonus Amount');
     const encodedRow = (cells: string[], fallbackPayload: string) =>
         compactPrintRow(cells.join(' | '), fallbackPayload, true, { cells, widths, fontDots });
     let payload = encodedRow(LABELS, headerFallback);
     for (const row of values) {
-        const fits = row.every((value, i) => estimatedWidth(value, fontDots) <= widths[i]);
-        payload += fits ? encodedRow(row, fallback(row)) : fallback(row);
+        payload += encodedRow(row, fallback(row));
     }
     return payload;
 }
 
-/** Keep the complete equation on one line where possible, otherwise use
- * multiple safe lines. The joint slip renderer applies its shared font size. */
+/** Keep the complete native-size equation on one line where possible,
+ * otherwise use multiple safe lines without dropping any saved values. */
 export function collectionPaymentMilkEquation(label: string, equation: string): string {
     const defaultRow = twoCol(label, equation);
     if (/[^\x20-\x7E]/.test(label + equation)) return defaultRow;

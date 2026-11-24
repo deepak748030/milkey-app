@@ -1,6 +1,6 @@
 import { thermalNumber } from './thermalTable';
 import { collectionPaymentTable, collectionPaymentMilkEquation, CollectionPaymentRow } from './collectionPaymentTable';
-import { compactPrintRow, uniformPaymentSlip } from './compactPrint';
+import { uniformPaymentSlip, COMPACT_SECTION_START, COMPACT_SECTION_END } from './compactPrint';
 /**
  * Shared thermal-printer payload builders for register & selling payment slips.
  *
@@ -104,17 +104,18 @@ export function buildJointCollectionPaymentSlipPayload(
     payload += fmtLeft(`${t.date} :  ${ds} - ${de}`);
     const addr = (printSettings?.address || '').trim();
     if (addr) {
-        // Measure the full value against the bitmap cell rather than wrapping
-        // at the native printer's 32-character limit before it can be drawn.
-        const printableAddress = addr.replace(/[\[\]]/g, '').replace(/[\r\n]+/g, ' ');
-        payload += compactPrintRow(`Address : ${printableAddress}`, fmtLeft(`Address :  ${printableAddress}`), true,
-            { cells: ['Address :', printableAddress], widths: [90, 283], alignments: ['L', 'L'] });
+        // Use the printer's normal text for farmer information, like Part 1
+        // in the reference. Long addresses wrap instead of losing content.
+        payload += fmtLeft(`Address :  ${addr}`);
     }
     payload += fmtLine();
+    // Only the middle section uses compact bitmap text; the surrounding
+    // farmer and payment sections retain the printer's normal text size.
+    payload += COMPACT_SECTION_START;
     // Collection Entries header
     payload += fmtCenter(`: ${t.milkEntries || 'Collection Entries'} :`, { bold: true });
     // A compact bitmap table keeps all seven headings and recorded values
-    // aligned on 58mm paper; oversized entries use a labelled fallback.
+    // aligned on 58mm paper; it adapts its size only when necessary.
     payload += collectionPaymentTable(collections);
     // The reference leaves one small gap before the totals, without a divider.
     payload += feed(1);
@@ -133,6 +134,7 @@ export function buildJointCollectionPaymentSlipPayload(
         payload += twoCol(`${t.averageRate} :`, rateText);
         payload += twoCol(`${t.totalAmount} :`, amountText);
     }
+    payload += COMPACT_SECTION_END;
     payload += fmtLine();
     // Payment Slip section
     payload += fmtCenter(`${t.paymentSlip} :`, { bold: true });
