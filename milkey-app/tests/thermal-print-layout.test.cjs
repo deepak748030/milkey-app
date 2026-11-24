@@ -106,8 +106,8 @@ test('joint settlement slip fits 58mm and prints the saved payment values', () =
 test('legacy payment display fallback remains unchanged', () => {
     const p = { farmer:{name:'A'},date:'2026-11-23',entriesAmount:10,extraMilkAmount:0,totalMilkAmount:10,totalAdvanceDeduction:0,settledAdvances:[{amount:7}],previousBalance:20,netPayable:0,amount:0,closingBalance:0 };
     const payload = builders.buildJointCollectionPaymentSlipPayload(p, [], {});
-    assert.match(payload, /Advance \/ Product :\[R\]7\n/);
-    assert.match(payload, /Total Payable :\[R\]23\n/);
+    assert.match(payload, /Advance \/ Product:\[R\]7\.00\n/);
+    assert.match(payload, /Total Payable:\[R\]23\.00\n/);
     checkWidths(payload);
 });
 

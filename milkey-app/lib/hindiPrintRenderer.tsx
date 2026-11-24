@@ -99,6 +99,7 @@ export async function preprocessPayloadForDevanagari(
         if (cellLayout && (cellLayout.cells.length < 1 || cellLayout.cells.length > 7 ||
             cellLayout.widths.length !== cellLayout.cells.length ||
             cellLayout.widths.some(width => !Number.isFinite(width) || width <= 0) ||
+            (cellLayout.fontDots !== undefined && ![20, 21].includes(cellLayout.fontDots)) ||
             cellLayout.widths.reduce((sum, width) => sum + width, 0) > 376 - 3 * (cellLayout.cells.length - 1) ||
             (cellLayout.alignments && (cellLayout.alignments.length !== cellLayout.cells.length ||
                 cellLayout.alignments.some(value => !['L', 'C', 'R'].includes(value)))))) {
@@ -279,7 +280,7 @@ export function HindiPrintRendererHost() {
                         width: job.widthDots,
                     }}
                 >
-                    <HindiLineCanvas job={job} onCellLayout={(index, fits) => {
+                    <HindiLineCanvas key={job.key} job={job} onCellLayout={(index, fits) => {
                         if (measuredRef.current?.key === job.key) measuredRef.current.cells[index] = fits;
                     }} />
                 </ViewShot>
@@ -293,8 +294,8 @@ function HindiLineCanvas({ job, onCellLayout }: { job: RenderJob; onCellLayout: 
     // PixelRatio upscaling the captured bitmap lands on exactly widthDots.
     const pr = PixelRatio.get() || 1;
     const widthDip = job.widthDots / pr;
-    // Seven separate condensed bold cells use 20 physical dots (rather than
-    // the old 13-dot bitmap), making their strokes larger and darker.
+    // Payment cells use 20 dots; table cells can use 21 when all rows fit.
+    // Remount the canvas for each job so repeated cell text is measured again.
     if (job.cellLayout) {
         const scale = job.widthDots / WIDTH_DOTS_58;
         return (
@@ -310,8 +311,8 @@ function HindiLineCanvas({ job, onCellLayout }: { job: RenderJob; onCellLayout: 
                                 onCellLayout(index, lines.length === 1 && lines[0].width <= cellWidth + 0.5);
                             }}
                             style={{ width: cellWidth, marginLeft: index ? 3 * scale / pr : 0,
-                                color: '#000000', fontSize: 20 / pr, fontFamily: 'sans-serif-condensed',
-                                fontWeight: '700', includeFontPadding: false,
+                                color: '#000000', fontSize: (job.cellLayout!.fontDots || 20) / pr, fontFamily: 'sans-serif-condensed',
+                                fontWeight: job.cellLayout!.cells.length === 7 ? '600' : '700', includeFontPadding: false,
                                 textAlign: job.cellLayout!.alignments
                                     ? job.cellLayout!.alignments[index] === 'C' ? 'center' : job.cellLayout!.alignments[index] === 'R' ? 'right' : 'left'
                                     : index === 0 ? 'left' : 'right' }}>
