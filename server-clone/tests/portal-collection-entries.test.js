@@ -49,7 +49,7 @@ function fixture(rows, permitted = true) {
     vm.runInNewContext(fs.readFileSync(require.resolve('../routes/portal'), 'utf8'), { require: n => deps[n], module: { exports: {} }, console, Date, Number, String, Math, Set, Map, RegExp });
     return { queries, async request(query = {}) {
         const res = { statusCode: 200, status(n) { this.statusCode = n; return this; }, json(body) { this.body = body; return this; } };
-        await handlers['/collection-entries']({ portalPhone: '7489301982', query }, res);
+        await handlers['/collection-entries']({ portalPhone: '7489301982', portalIdentity: identity, query }, res);
         return res;
     } };
 }

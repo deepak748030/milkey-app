@@ -13,6 +13,7 @@ import * as Sharing from 'expo-sharing';
 import { useBluetoothPrinter } from '@/hooks/useBluetoothPrinter';
 import { getSlipLabels } from '@/lib/printTranslations';
 import { buildJointCollectionPaymentSlipPayload, buildRegisterPaymentSlipPayload } from '@/lib/slipPrint';
+import { COLLECTION_TABLE_TOO_WIDE } from '@/lib/collectionPaymentTable';
 import { TZ_OFFSET_MINUTES } from '@/lib/purchaseConstants';
 
 /** Calendar day of an instant/payload in the DEVICE timezone (YYYY-MM-DD).
@@ -402,7 +403,19 @@ export default function RegisterPaymentSlipScreen() {
             return;
         }
 
-        const success = await printText(generateThermalPayload());
+        let payload: string;
+        try {
+            payload = generateThermalPayload();
+        } catch (error) {
+            if (error instanceof Error && error.message === COLLECTION_TABLE_TOO_WIDE) {
+                Alert.alert('Slip too wide', 'The milk entry values do not fit in five columns at the normal printer font size. Nothing was printed.');
+            } else {
+                console.error('Payment slip preparation error:', error);
+                Alert.alert('Print failed', 'The slip could not be prepared. Nothing was printed.');
+            }
+            return;
+        }
+        const success = await printText(payload);
         if (success) return;
 
         if (collections.length > 0) {

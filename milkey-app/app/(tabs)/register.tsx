@@ -15,6 +15,7 @@ import { ToastAndroid, Platform as RNPlatform } from 'react-native';
 import { farmersApi, advancesApi, paymentsApi, printSettingsApi, milkCollectionsApi, Farmer, Advance, Payment, FarmerPaymentSummary, PrintSettings } from '@/lib/milkeyApi';
 import { useBluetoothPrinter } from '@/hooks/useBluetoothPrinter';
 import { buildRegisterPaymentSlipPayload, buildJointCollectionPaymentSlipPayload, buildFarmersListPayload, collectionPaymentDisplay } from '@/lib/slipPrint';
+import { COLLECTION_TABLE_TOO_WIDE } from '@/lib/collectionPaymentTable';
 import { brandedHeaderHtml, brandedFooterHtml, brandedHeader, brandedFooter, twoCol, line as fmtLine, left as fmtLeft } from '@/lib/printFormat';
 import { getThermalSlipLabels } from '@/lib/printTranslations';
 import { SuccessModal } from '@/components/SuccessModal';
@@ -674,7 +675,11 @@ export default function RegisterScreen() {
                     : 'The slip could not be prepared or printed. Check the Bluetooth printer and try again.');
             } catch (e) {
                 console.error('Direct print error:', e);
-                showAlert('Print failed', 'Check the Bluetooth printer connection and try again.');
+                if (e instanceof Error && e.message === COLLECTION_TABLE_TOO_WIDE) {
+                    showAlert('Slip too wide', 'The milk entry values do not fit in five columns at the normal printer font size. Nothing was printed.');
+                } else {
+                    showAlert('Print failed', 'Check the Bluetooth printer connection and try again.');
+                }
             }
             return;
         }

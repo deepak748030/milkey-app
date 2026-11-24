@@ -21,6 +21,7 @@ function matches(doc, query) {
     return Object.entries(query).every(([key, value]) => {
         if (key === '$or') return value.some(q => matches(doc, q));
         if (key === '$and') return value.every(q => matches(doc, q));
+        if (key === '$expr') return (doc.amount ?? 0) > (doc.settledAmount ?? 0);
         return condition(doc[key], value);
     });
 }
@@ -72,7 +73,7 @@ function fixture(docs, allowCollection = true, milkRows = []) {
     vm.runInNewContext(code, { require: n => { if (!(n in deps)) throw Error(n); return deps[n]; }, module: { exports: {} }, console, Date, Number, String, Math, Set, Map, RegExp });
     const request = async (path, query) => {
         const res = { statusCode: 200, status(n) { this.statusCode = n; return this; }, json(body) { this.body = body; return this; } };
-        await handlers[path]({ portalPhone: '7489301982', query }, res);
+        await handlers[path]({ portalPhone: '7489301982', portalIdentity: identity, query }, res);
         return res;
     };
     return { request, queries };
@@ -126,7 +127,7 @@ test('null-date legacy rows continue across cursor pages', async () => {
     assert.equal(new Set([...first.advances, ...second.advances].map(a => a.id)).size, 125);
 });
 
-test('selling portal retains settled history and computes pending per customer, not across customers', async () => {
+test('selling portal lists only open advances but computes pending from the entire scoped ledger', async () => {
     const handlers = {};
     const router = { use() {}, get(path, ...args) { handlers[path] = args.at(-1); } };
     const member1 = 'dddddddddddddddddddddddd';
@@ -138,12 +139,13 @@ test('selling portal retains settled history and computes pending per customer, 
     const chain = data => ({ populate() { return this; }, sort() { return this; }, limit() { return this; }, async lean() { return data; } });
     const empty = { find: () => chain([]), aggregate: async () => [] };
     let aggregateMatch;
+    const docs = [
+        { _id: id(1), owner, member: member1, name: 'Customer One', type: 'adjusted', status: 'settled', amount: 100 },
+        { _id: id(2), owner, member: member2, name: 'Customer Two', type: 'given', status: 'pending', amount: 200 },
+    ];
     const selling = {
-        find: () => chain([
-            { _id: id(1), owner, member: { _id: member1, name: 'Customer One' }, type: 'adjusted', status: 'settled', amount: 100 },
-            { _id: id(2), owner, member: { _id: member2, name: 'Customer Two' }, type: 'given', status: 'pending', amount: 200 },
-        ]),
-        countDocuments: async () => 2,
+        find: query => chain(docs.filter(row => matches(row, query)).map(row => ({ ...row, member: { _id: row.member, name: row.name } }))),
+        countDocuments: async query => docs.filter(row => matches(row, query)).length,
         aggregate: async pipeline => { aggregateMatch = pipeline[0].$match; return [{ given: 0, adjusted: 100 }, { given: 200, adjusted: 0 }]; },
     };
     const deps = {
@@ -155,30 +157,33 @@ test('selling portal retains settled history and computes pending per customer, 
     };
     vm.runInNewContext(fs.readFileSync(require.resolve('../routes/portal'), 'utf8'), { require: n => deps[n], module: { exports: {} }, console, Date, Number, String, Math, Set, Map, RegExp });
     const res = { statusCode: 200, status(n) { this.statusCode = n; return this; }, json(body) { this.body = body; return this; } };
-    await handlers['/dashboard']({ portalPhone: '7489301982', query: { module: 'selling' } }, res);
+    await handlers['/dashboard']({ portalPhone: '7489301982', portalIdentity: identity, query: { module: 'selling' } }, res);
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.response.summary.advancePending, 200);
-    assert.equal(res.body.response.advances[0].type, 'Adjusted');
-    assert.equal(res.body.response.advances[1].customerName, 'Customer Two');
-    assert.equal(res.body.response.advancePage.total, 2);
+    assert.equal(res.body.response.advances.length, 1);
+    assert.equal(res.body.response.advances[0].customerName, 'Customer Two');
+    assert.equal(res.body.response.advancePage.total, 1);
     assert.equal(aggregateMatch.isDeleted.$ne, true);
+    assert.equal(aggregateMatch.$and, undefined, 'summary still includes adjustments');
 });
 
-test('selling advance page uses the authenticated member scope and includes settled rows', async () => {
+test('selling advance page uses authenticated member scope and the open-list filter', async () => {
     const handlers = {};
     const router = { use() {}, get(path, ...args) { handlers[path] = args.at(-1); } };
     const member = 'dddddddddddddddddddddddd';
     const identity = { availableModules: { collection: false, selling: true }, ownerNames: { [owner]: 'Dairy' }, collectionLinks: [], sellingLinks: [{ owner, memberIds: [member], memberDocs: [] }] };
     let usedQuery;
-    const selling = { find(q) { usedQuery = q; return { populate() { return this; }, sort() { return this; }, limit() { return this; }, async lean() { return [{ _id: id(1), owner, member: { name: 'Customer' }, status: 'settled', type: 'given', amount: 10 }]; } }; } };
+    const selling = { find(q) { usedQuery = q; return { populate() { return this; }, sort() { return this; }, limit() { return this; }, async lean() { return [{ _id: id(1), owner, member: { name: 'Customer' }, status: 'pending', type: 'given', amount: 10 }]; } }; } };
     const deps = { express: { Router: () => router }, mongoose: { Types: { ObjectId }, isValidObjectId: s => /^[a-f0-9]{24}$/.test(String(s)) },
         '../models/MilkCollection': {}, '../models/Payment': {}, '../models/Advance': {}, '../models/SellingEntry': {}, '../models/MemberPayment': {}, '../models/SellingAdvance': selling,
         '../middleware/portal-auth': () => {}, '../lib/portalIdentity': { findPortalProfiles: async () => identity, publicPortalIdentity: () => ({ name: 'Customer' }), toId: v => v ? String(v) : '', escapeRegExp: v => String(v) } };
     vm.runInNewContext(fs.readFileSync(require.resolve('../routes/portal'), 'utf8'), { require: n => deps[n], module: { exports: {} }, console, Date, Number, String, Math, Set, Map, RegExp });
     const res = { statusCode: 200, status(n) { this.statusCode = n; return this; }, json(body) { this.body = body; return this; } };
-    await handlers['/advances']({ portalPhone: '7489301982', query: { module: 'selling', date: '2026-11-17T00:00:00.000Z', id: id(2), owner: otherOwner } }, res);
+    await handlers['/advances']({ portalPhone: '7489301982', portalIdentity: identity, query: { module: 'selling', date: '2026-11-17T00:00:00.000Z', id: id(2), owner: otherOwner } }, res);
     assert.equal(res.statusCode, 200);
-    assert.equal(res.body.response.advances[0].type, 'Settled');
+    assert.equal(res.body.response.advances[0].type, 'Given');
+    assert.equal(usedQuery.$and[0].$and[0].status.$ne, 'settled');
+    assert.equal(usedQuery.$and[0].$and[0].type.$ne, 'adjusted');
     assert.equal(usedQuery.$and[0].$or[0].owner, owner);
     assert.equal(usedQuery.$and[0].$or[0].member.$in[0], member);
 });

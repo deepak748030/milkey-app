@@ -186,16 +186,20 @@ async function findPortalProfiles(rawPhone) {
     const eligible = await portalEligibleOwnerIds(users);
     const eligibleOwnerIds = ownerIds.filter(id => eligible.has(id));
     const settings = eligibleOwnerIds.length
-        ? await PrintSettings.find({ owner: { $in: eligibleOwnerIds } }).select('owner dairyName').lean()
+        ? await PrintSettings.find({ owner: { $in: eligibleOwnerIds } }).select('owner dairyName address').lean()
         : [];
     const ownerNames = {};
     for (const user of users) if (eligible.has(toId(user._id))) ownerNames[toId(user._id)] = user.name || 'Dairy';
     const linkedDairyNames = {};
+    const dairyDetails = {};
     for (const ownerId of eligibleOwnerIds) linkedDairyNames[ownerId] = ownerNames[ownerId] || 'Dairy';
     for (const setting of settings) {
         const ownerId = toId(setting.owner);
         const name = typeof setting.dairyName === 'string' ? setting.dairyName.trim() : '';
-        if (Object.prototype.hasOwnProperty.call(linkedDairyNames, ownerId) && name) linkedDairyNames[ownerId] = name;
+        if (Object.prototype.hasOwnProperty.call(linkedDairyNames, ownerId)) {
+            if (name) linkedDairyNames[ownerId] = name;
+            dairyDetails[ownerId] = { address: typeof setting.address === 'string' ? setting.address.trim() : '' };
+        }
     }
 
     const sellingLinks = Array.from(sellingMap.values()).filter(link => eligible.has(link.owner)).map((link) => ({
@@ -218,6 +222,7 @@ async function findPortalProfiles(rawPhone) {
         phone,
         ownerNames,
         dairyNames,
+        dairyDetails,
         sellingLinks,
         collectionLinks,
         availableModules: {
@@ -231,6 +236,46 @@ async function findPortalProfiles(rawPhone) {
             code: profile.code || '',
             dairyName: profile.dairyName || dairyNames[0] || 'Dairy',
         } : null,
+    };
+}
+
+/** Choices are derived only from active, eligible profiles for the verified phone. */
+function portalDairyChoices(identity) {
+    const byOwner = new Map();
+    for (const [module, links] of [['collection', identity.collectionLinks], ['selling', identity.sellingLinks]]) {
+        for (const link of links) {
+            const owner = toId(link.owner);
+            if (!owner) continue;
+            if (!byOwner.has(owner)) byOwner.set(owner, {
+                id: owner,
+                name: link.linkedDairyName || link.dairyName || 'Dairy',
+                ownerName: identity.ownerNames[owner] || 'Dairy',
+                address: identity.dairyDetails?.[owner]?.address || '',
+                modules: [],
+            });
+            const choice = byOwner.get(owner);
+            if (!choice.modules.includes(module)) choice.modules.push(module);
+        }
+    }
+    return Array.from(byOwner.values()).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
+/** Apply a verified owner selection to every portal query and public profile. */
+function scopePortalIdentity(identity, owner) {
+    const choice = portalDairyChoices(identity).find(item => item.id === toId(owner));
+    if (!choice) return null;
+    const collectionLinks = identity.collectionLinks.filter(link => toId(link.owner) === choice.id);
+    const sellingLinks = identity.sellingLinks.filter(link => toId(link.owner) === choice.id);
+    const profile = collectionLinks[0] || sellingLinks[0] || null;
+    return {
+        ...identity,
+        ownerNames: { [choice.id]: identity.ownerNames[choice.id] || 'Dairy' },
+        dairyDetails: { [choice.id]: identity.dairyDetails?.[choice.id] || {} },
+        dairyNames: [identity.ownerNames[choice.id] || 'Dairy'],
+        collectionLinks,
+        sellingLinks,
+        profile,
+        availableModules: { collection: collectionLinks.length > 0, selling: sellingLinks.length > 0 },
     };
 }
 
@@ -291,5 +336,7 @@ module.exports = {
     normalizePhone,
     mobileQuery,
     findPortalProfiles,
+    portalDairyChoices,
+    scopePortalIdentity,
     publicPortalIdentity,
 };

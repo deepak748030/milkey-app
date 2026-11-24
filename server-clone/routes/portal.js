@@ -8,7 +8,7 @@ const SellingEntry = require('../models/SellingEntry');
 const MemberPayment = require('../models/MemberPayment');
 const SellingAdvance = require('../models/SellingAdvance');
 const portalAuth = require('../middleware/portal-auth');
-const { findPortalProfiles, publicPortalIdentity, toId, escapeRegExp } = require('../lib/portalIdentity');
+const { publicPortalIdentity, toId, escapeRegExp } = require('../lib/portalIdentity');
 
 const round2 = (value) => Math.round((Number(value) || 0) * 100) / 100;
 const safeIso = (value) => {
@@ -187,10 +187,19 @@ const mapCollectionAdvance = (row, identity, fallbackName) => ({
     dairyName: identity.ownerNames[toId(row.owner)] || 'Dairy',
 });
 
+// The summary needs the complete ledger, including adjustments, but the
+// visible list must match the dairy owner's status=open list before paging.
 const sellingAdvanceQuery = (identity) => scopedQuery(identity.sellingLinks.map((link) => ({
     owner: link.owner,
     member: { $in: link.memberIds },
 })), { isDeleted: { $ne: true } });
+const sellingOpenAdvanceQuery = (identity) => ({
+    ...sellingAdvanceQuery(identity),
+    $and: [
+        { status: { $ne: 'settled' }, type: { $ne: 'adjusted' } },
+        { $expr: { $gt: [{ $ifNull: ['$amount', 0] }, { $ifNull: ['$settledAmount', 0] }] } },
+    ],
+});
 
 const mapSellingAdvance = (row, identity, fallbackName) => {
     const adjusted = row.type === 'adjusted' || row.status === 'settled';
@@ -223,7 +232,7 @@ router.get('/dashboard', portalAuth, async (req, res) => {
             return res.status(400).json({ success: false, message: 'Invalid portal module.' });
         }
 
-        const identity = await findPortalProfiles(req.portalPhone);
+        const identity = req.portalIdentity;
         if (!identity.availableModules[module]) {
             return res.status(403).json({
                 success: false,
@@ -374,7 +383,8 @@ router.get('/dashboard', portalAuth, async (req, res) => {
             const sellingScopes = sellingLedgerScopes(identity);
             const entryQuery = scopedQuery(sellingScopes);
             const paymentQuery = scopedQuery(sellingScopes);
-            const advanceQuery = sellingAdvanceQuery(identity);
+            const advanceQuery = sellingOpenAdvanceQuery(identity);
+            const advanceLedgerQuery = sellingAdvanceQuery(identity);
 
             const [totals, entries, payments, advances, advanceCount, advanceTotals] = await Promise.all([
                 SellingEntry.aggregate([
@@ -443,7 +453,7 @@ router.get('/dashboard', portalAuth, async (req, res) => {
                 // Offsets belong to a specific customer and dairy, not the
                 // combined histories of everyone linked to the same phone.
                 SellingAdvance.aggregate([
-                    { $match: castAggregateMatch(advanceQuery) },
+                    { $match: castAggregateMatch(advanceLedgerQuery) },
                     { $group: {
                         _id: { owner: '$owner', member: '$member' },
                         given: { $sum: { $cond: [
@@ -517,7 +527,7 @@ router.get('/collection-entries', portalAuth, async (req, res) => {
         if ((cursorDate || cursorId) && (!cursorDate || !mongoose.isValidObjectId(cursorId) || (parsedCursorDate && Number.isNaN(parsedCursorDate.getTime())))) {
             return res.status(400).json({ success: false, message: 'Invalid entries cursor.' });
         }
-        const identity = await findPortalProfiles(req.portalPhone);
+        const identity = req.portalIdentity;
         if (!identity.availableModules.collection) {
             return res.status(403).json({ success: false, message: 'Collection data is not linked to this mobile number.', code: 'MODULE_NOT_AVAILABLE' });
         }
@@ -604,7 +614,7 @@ router.get('/selling-entries', portalAuth, async (req, res) => {
         if ((cursorDate || cursorId) && (!cursorDate || !mongoose.isValidObjectId(cursorId) || (parsedCursorDate && Number.isNaN(parsedCursorDate.getTime())))) {
             return res.status(400).json({ success: false, message: 'Invalid entries cursor.' });
         }
-        const identity = await findPortalProfiles(req.portalPhone);
+        const identity = req.portalIdentity;
         if (!identity.availableModules.selling) {
             return res.status(403).json({ success: false, message: 'Selling data is not linked to this mobile number.', code: 'MODULE_NOT_AVAILABLE' });
         }
@@ -682,7 +692,7 @@ router.get('/collection-payments', portalAuth, async (req, res) => {
         if ((cursorDate || cursorId) && (!cursorDate || !mongoose.isValidObjectId(cursorId) || (parsedDate && Number.isNaN(parsedDate.getTime())))) {
             return res.status(400).json({ success: false, message: 'Invalid payment cursor.' });
         }
-        const identity = await findPortalProfiles(req.portalPhone);
+        const identity = req.portalIdentity;
         if (!identity.availableModules.collection) {
             return res.status(403).json({ success: false, message: 'Collection data is not linked to this mobile number.', code: 'MODULE_NOT_AVAILABLE' });
         }
@@ -748,7 +758,7 @@ router.get('/selling-payments', portalAuth, async (req, res) => {
         if ((cursorDate || cursorId) && (!cursorDate || !mongoose.isValidObjectId(cursorId) || (parsedDate && Number.isNaN(parsedDate.getTime())))) {
             return res.status(400).json({ success: false, message: 'Invalid payment cursor.' });
         }
-        const identity = await findPortalProfiles(req.portalPhone);
+        const identity = req.portalIdentity;
         if (!identity.availableModules.selling) {
             return res.status(403).json({ success: false, message: 'Selling data is not linked to this mobile number.', code: 'MODULE_NOT_AVAILABLE' });
         }
@@ -805,12 +815,12 @@ router.get('/advances', portalAuth, async (req, res) => {
         if (!dateText || (date && Number.isNaN(date.getTime())) || !mongoose.isValidObjectId(id)) {
             return res.status(400).json({ success: false, message: 'Invalid advance cursor.' });
         }
-        const identity = await findPortalProfiles(req.portalPhone);
+        const identity = req.portalIdentity;
         if (!identity.availableModules[module]) {
             return res.status(403).json({ success: false, message: 'This module is not linked to this mobile number.', code: 'MODULE_NOT_AVAILABLE' });
         }
         const isCollection = module === 'collection';
-        const baseQuery = isCollection ? collectionAdvanceQuery(identity) : sellingAdvanceQuery(identity);
+        const baseQuery = isCollection ? collectionAdvanceQuery(identity) : sellingOpenAdvanceQuery(identity);
         const older = date ? [
             { date: { $lt: date } },
             { date, _id: { $lt: new mongoose.Types.ObjectId(id) } },

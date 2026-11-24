@@ -1,13 +1,13 @@
 import { thermalNumber } from './thermalTable';
-import { collectionPaymentTable, collectionPaymentMilkEquation, milkEntryDisplayNumber, CollectionPaymentRow } from './collectionPaymentTable';
-import { uniformPaymentSlip, COMPACT_SECTION_START, COMPACT_SECTION_END } from './compactPrint';
+import { collectionPaymentTable, collectionPaymentTotals, collectionPaymentMilkEquation, milkEntryDisplayNumber, CollectionPaymentRow } from './collectionPaymentTable';
+import { nativePaymentSlip } from './compactPrint';
 /**
  * Shared thermal-printer payload builders for register & selling payment slips.
  *
  * Labels are localized via `getSlipLabels()` which reads the current app
  * language from `languageStore`.
  */
-import { brandedFooter, brandedHeader, twoCol, threeCol, line as fmtLine, feed } from './printFormat';
+import { brandedFooter, brandedHeader, twoCol, line as fmtLine, feed } from './printFormat';
 import { left as fmtLeft, center as fmtCenter } from './printFormat';
 import type { Payment, MemberPayment, PrintSettings, Farmer, Member } from './milkeyApi';
 import { formatSellingAdvance } from './sellingPayment';
@@ -109,16 +109,9 @@ export function buildJointCollectionPaymentSlipPayload(
         payload += fmtLeft(`Address :  ${addr}`);
     }
     payload += fmtLine();
-    // Only the middle section uses compact bitmap text; the surrounding
-    // farmer and payment sections retain the printer's normal text size.
-    payload += COMPACT_SECTION_START;
-    // Collection Entries header
+    // The whole entries section uses the same native printer font and size
+    // as Payment Slip; five fixed-width columns stay aligned on 58mm paper.
     payload += fmtCenter(`: ${t.milkEntries || 'Collection Entries'} :`, { bold: true });
-    // A compact bitmap table keeps all seven headings and recorded values
-    // aligned on 58mm paper; it adapts its size only when necessary.
-    payload += collectionPaymentTable(collections);
-    // The reference leaves one small gap before the totals, without a divider.
-    payload += feed(1);
     const totalQty = collections.reduce((s, c) => s + (c.quantity || 0), 0);
     const totalAmt = collections.reduce((s, c) => s + (c.amount || 0), 0);
     const avgRate = totalQty > 0 ? totalAmt / totalQty : 0;
@@ -130,25 +123,20 @@ export function buildJointCollectionPaymentSlipPayload(
     const qtyText = `${displayTotal(totalQty)} L`;
     const rateText = displayTotal(avgRate);
     const amountText = displayTotal(totalAmt);
-    if ([qtyText, rateText, amountText].every(value => value.length <= 10)) {
-        payload += threeCol(qtyText, rateText, amountText);
-    } else {
-        // Oversized values must not overlap or lose digits on a 58mm printer.
-        payload += twoCol(`${t.totalQty} :`, qtyText);
-        payload += twoCol(`${t.averageRate} :`, rateText);
-        payload += twoCol(`${t.totalAmount} :`, amountText);
-    }
-    payload += COMPACT_SECTION_END;
+    payload += collectionPaymentTable(collections, { qty: qtyText, rate: rateText, amount: amountText });
+    payload += feed(1);
+    payload += collectionPaymentTotals(collections, qtyText, rateText, amountText);
     payload += fmtLine();
     // Payment Slip section
     payload += fmtCenter(`${t.paymentSlip} :`, { bold: true });
-    // Keep the existing two-decimal rounding, but omit .00 for whole amounts
-    // like the reference receipt. Fractional amounts retain both digits.
-    const paymentAmount = (value: number) => value.toFixed(2).replace(/\.00$/, '');
+    // Only this joint slip displays at most one decimal. Keep the unmodified
+    // saved values and settlement calculation underneath the presentation.
+    const paymentAmount = (value: number) => milkEntryDisplayNumber(value, false);
     payload += twoCol(`${t.lastPayment} :`, paymentAmount(p.previousBalance || 0));
     const settlement = collectionPaymentDisplay(p);
     const milkEquation = p.entriesAmount != null && p.extraMilkAmount != null
-        ? settlement.milkAmount : paymentAmount(p.totalMilkAmount ?? 0);
+        ? `${paymentAmount(p.entriesAmount)} + ${paymentAmount(p.extraMilkAmount)} = ${paymentAmount(p.totalMilkAmount ?? 0)}`
+        : paymentAmount(p.totalMilkAmount ?? 0);
     payload += collectionPaymentMilkEquation(`${t.milkAmount} :`, milkEquation);
     payload += twoCol(`${t.advanceProduct} :`, paymentAmount(settlement.advance));
     payload += twoCol(`${t.totalPayable} :`, paymentAmount(settlement.payable));
@@ -157,7 +145,7 @@ export function buildJointCollectionPaymentSlipPayload(
     payload += twoCol(`${t.closingBal} :`, paymentAmount(p.closingBalance || 0), { bold: true });
     // This slip has no extra blank row between closing balance and footer.
     payload += brandedFooter(printSettings?.extraInfo?.trim() || t.thankYou).slice(1);
-    return uniformPaymentSlip(payload);
+    return nativePaymentSlip(payload);
 }
 
 /** Thermal payload for a selling (member) payment slip. */

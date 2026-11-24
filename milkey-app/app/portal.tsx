@@ -1181,7 +1181,14 @@ export default function PortalScreen() {
             key: 'amount',
             title: 'Amt',
             flex: 0.75,
-            render: (row) => <CellText bold s={s} dense>{money(row.amount)}</CellText>,
+            render: (row) => (
+                <View>
+                    <CellText bold s={s} dense>{money(row.amount)}</CellText>
+                    {isSelling && row.remaining > 0 && row.remaining < row.amount && (
+                        <CellText s={s} dense>Left {money(row.remaining)}</CellText>
+                    )}
+                </View>
+            ),
         },
         {
             key: 'date',

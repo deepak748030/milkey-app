@@ -14,12 +14,18 @@ export function compactPrintRow(text: string, fallback: string, bold = false, la
 }
 
 const UNIFORM_SLIP = '[L]<uniform-slip>\n';
+const NATIVE_JOINT_ROWS = '[L]<native-joint-rows>\n';
 export const COMPACT_SECTION_START = '[L]<compact-section-start>\n';
 export const COMPACT_SECTION_END = '[L]<compact-section-end>\n';
 
 /** Mark the joint receipt so an unrenderable table stops the print safely. */
 export function uniformPaymentSlip(payload: string): string {
     return UNIFORM_SLIP + payload;
+}
+
+/** Preserve joint-print safety while keeping every ASCII row in native text. */
+export function nativePaymentSlip(payload: string): string {
+    return UNIFORM_SLIP + NATIVE_JOINT_ROWS + payload;
 }
 
 /** Convert only the marked entries section to measured bitmap cells.
@@ -65,7 +71,12 @@ export async function expandCompactPrintRows(
     render: (text: string, bold: boolean, layout?: CompactCellLayout) => Promise<string>,
 ): Promise<string> {
     const uniform = payload.startsWith(UNIFORM_SLIP);
-    if (uniform) payload = uniformRows(payload.slice(UNIFORM_SLIP.length));
+    if (uniform) {
+        const body = payload.slice(UNIFORM_SLIP.length);
+        payload = body.startsWith(NATIVE_JOINT_ROWS)
+            ? body.slice(NATIVE_JOINT_ROWS.length)
+            : uniformRows(body);
+    }
     if (!payload.includes('<compact>')) return payload;
     type Row = { text: string; fallback: string; bold?: boolean; layout?: CompactCellLayout };
     const lines = payload.split('\n');
