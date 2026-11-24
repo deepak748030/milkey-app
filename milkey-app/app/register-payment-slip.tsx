@@ -1,6 +1,6 @@
 import { thermalNumber } from '@/lib/thermalTable';
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator, ToastAndroid, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, ToastAndroid, Platform, Alert } from 'react-native';
 import { Pressable } from '@/components/ui/HapticPressable';
 import { useTheme } from '@/hooks/useTheme';
 import { useLocalSearchParams, router } from 'expo-router';
@@ -11,9 +11,8 @@ import { paymentsApi, printSettingsApi, PrintSettings, Payment, milkCollectionsA
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { useBluetoothPrinter } from '@/hooks/useBluetoothPrinter';
-import { brandedFooter, brandedHeader, twoCol, labelValueWrap, line as fmtLine, feed } from '@/lib/printFormat';
 import { getSlipLabels } from '@/lib/printTranslations';
-import { buildJointCollectionPaymentSlipPayload } from '@/lib/slipPrint';
+import { buildJointCollectionPaymentSlipPayload, buildRegisterPaymentSlipPayload } from '@/lib/slipPrint';
 import { TZ_OFFSET_MINUTES } from '@/lib/purchaseConstants';
 
 /** Calendar day of an instant/payload in the DEVICE timezone (YYYY-MM-DD).
@@ -47,6 +46,8 @@ export default function RegisterPaymentSlipScreen() {
     const [payment, setPayment] = useState<Payment | null>(null);
     const [printSettings, setPrintSettings] = useState<PrintSettings | null>(null);
     const [collections, setCollections] = useState<SlipCollection[]>([]);
+    // An empty array is not proof of no entries until a lookup succeeds.
+    const [entriesStatus, setEntriesStatus] = useState<'loading' | 'ready' | 'error'>('loading');
     // Server-aggregated totals for the whole query (not page limited) — the same numbers
     // the Payment screen uses for the auto "purchase amount" of the calculation period.
     const [periodTotals, setPeriodTotals] = useState<{ quantity: number; amount: number } | null>(null);
@@ -59,6 +60,9 @@ export default function RegisterPaymentSlipScreen() {
 
     const fetchData = async () => {
         setLoading(true);
+        setEntriesStatus('loading');
+        setCollections([]);
+        setPeriodTotals(null);
         try {
             const [paymentRes, psRes] = await Promise.all([
                 paymentId ? paymentsApi.getById(paymentId) : Promise.resolve(null),
@@ -93,6 +97,7 @@ export default function RegisterPaymentSlipScreen() {
                             rate: row.rate ?? 0, amount: row.amount ?? 0, bonusAmount: row.bonusAmount ?? 0,
                         }));
                         setCollections(rows);
+                        setEntriesStatus('ready');
                         setPeriodTotals({
                             quantity: rows.reduce((sum, row) => sum + (Number(row.quantity) || 0), 0),
                             amount: rows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0),
@@ -115,6 +120,7 @@ export default function RegisterPaymentSlipScreen() {
                             return rank(a) - rank(b);
                         });
                         setCollections(rows);
+                        setEntriesStatus('ready');
                         setPeriodTotals({
                             quantity: rows.reduce((sum, r: any) => sum + (Number(r.quantity) || 0), 0),
                             amount: rows.reduce((sum, r: any) => sum + (Number(r.amount) || 0), 0),
@@ -135,19 +141,25 @@ export default function RegisterPaymentSlipScreen() {
                         };
                         let rows: MilkCollection[] = [];
                         let totals: any = null;
+                        let verified = false;
                         try {
                             const unpaid = await milkCollectionsApi.getAll({ ...base, isPaid: false });
-                            if (unpaid.success) {
-                                rows = ((unpaid.response as any)?.data || []) as MilkCollection[];
+                            const unpaidRows = (unpaid.response as any)?.data;
+                            if (unpaid.success && Array.isArray(unpaidRows)) {
+                                rows = unpaidRows as MilkCollection[];
                                 totals = (unpaid.response as any)?.totals || null;
+                                verified = rows.length > 0;
                             }
                         } catch { /* fall through to the unfiltered query */ }
                         if (rows.length === 0) {
                             try {
                                 const all = await milkCollectionsApi.getAll(base);
-                                if (all.success) {
-                                    rows = ((all.response as any)?.data || []) as MilkCollection[];
+                                const allRows = (all.response as any)?.data;
+                                if (all.success && Array.isArray(allRows)) {
+                                    rows = allRows as MilkCollection[];
                                     totals = (all.response as any)?.totals || totals;
+                                    const count = Number((all.response as any)?.count);
+                                    verified = rows.length > 0 || !Number.isFinite(count) || count === 0;
                                 }
                             } catch { }
                         }
@@ -159,20 +171,28 @@ export default function RegisterPaymentSlipScreen() {
                             return rank(a) - rank(b);
                         });
                         setCollections(rows);
+                        setEntriesStatus(verified ? 'ready' : 'error');
                         if (totals) {
                             setPeriodTotals({
                                 quantity: Number(totals.quantity) || 0,
                                 amount: Number(totals.amount) || 0,
                             });
                         }
+                    } else {
+                        setEntriesStatus('error');
                     }
-                } catch { }
+                } catch {
+                    setEntriesStatus('error');
+                }
+            } else {
+                setEntriesStatus('error');
             }
 
             if (psRes.success && psRes.response) {
                 setPrintSettings(psRes.response);
             }
         } catch (e) {
+            setEntriesStatus('error');
             console.error('Error fetching register payment slip data:', e);
         } finally {
             setLoading(false);
@@ -331,8 +351,14 @@ export default function RegisterPaymentSlipScreen() {
     `;
     };
 
+    const canOutputSlip = () => {
+        if (!loading && entriesStatus === 'ready') return true;
+        Alert.alert('Milk entries unavailable', 'Could not verify milk entries. Check your connection and retry.');
+        return false;
+    };
+
     const handleDownloadPdf = async () => {
-        if (!payment) return;
+        if (!payment || !canOutputSlip()) return;
         setDownloading(true);
         try {
             const html = generateHtml();
@@ -355,30 +381,14 @@ export default function RegisterPaymentSlipScreen() {
         if (collections.length > 0) {
             return buildJointCollectionPaymentSlipPayload(payment, collections as any, printSettings);
         }
-        const p = payment;
-        const t = getSlipLabels();
-        let payload = '';
-        payload += brandedHeader({
-            dairyName: printSettings?.dairyName || t.paymentSlip,
-            address: printSettings?.address || '',
-            mobileNumber: printSettings?.mobileNumber || '',
-            showMobileOnReceipt: printSettings?.showMobileOnReceipt !== false,
+        // The without-entry slip uses the same compact native heading and
+        // section layout as direct printing, while preserving this screen's
+        // existing settlement display values.
+        return buildRegisterPaymentSlipPayload(payment, printSettings, {
+            milkAmount: slipMilkEquation,
+            advance: slipAdvance,
+            payable: slipTotalPayable,
         });
-        payload += twoCol(`${t.from}:`, formatDateDDMMYYYY(p.periodStart || p.date));
-        payload += twoCol(`${t.till}:`, formatDateDDMMYYYY(p.periodEnd || p.date));
-        payload += twoCol(`${t.code}:`, p.farmer?.code || '-');
-        payload += labelValueWrap(`${t.name}:`, p.farmer?.name || '-');
-        payload += feed(1);
-        payload += fmtLine();
-        payload += twoCol(`${t.lastPayment}:`, (p.previousBalance || 0).toFixed(2));
-        payload += twoCol(`${t.milkAmount}:`, `${slipMilkEquation}`);
-        payload += twoCol(`${t.advanceProduct}:`, slipAdvance.toFixed(2));
-        payload += twoCol(`${t.totalPayable}:`, slipTotalPayable.toFixed(2));
-        payload += twoCol(`${t.paidAmount}:`, (p.amount || 0).toFixed(2));
-        payload += fmtLine();
-        payload += twoCol(`${t.closingBal}:`, (p.closingBalance || 0).toFixed(2), { bold: true });
-        payload += brandedFooter(printSettings?.extraInfo?.trim() || t.thankYou);
-        return payload;
     };
 
     const showToast = (msg: string) => {
@@ -386,7 +396,7 @@ export default function RegisterPaymentSlipScreen() {
     };
 
     const handlePrint = async () => {
-        if (!payment) return;
+        if (!payment || !canOutputSlip()) return;
         if (!isPrinterConnected) {
             showToast('Printer not connected');
             return;
@@ -395,13 +405,13 @@ export default function RegisterPaymentSlipScreen() {
         const success = await printText(generateThermalPayload());
         if (success) return;
 
-        showToast(printerError || 'Print failed');
+        showToast(printerError || 'Slip could not be prepared or printed. Check the printer and try again.');
     };
 
     // Manual print remains available without a connected Bluetooth printer via
     // the platform print dialog (including its Save as PDF option).
     const handleManualPrint = async () => {
-        if (!payment) return;
+        if (!payment || !canOutputSlip()) return;
         if (isPrinterConnected) {
             await handlePrint();
             return;
@@ -415,10 +425,10 @@ export default function RegisterPaymentSlipScreen() {
     };
 
     useEffect(() => {
-        if (loading || !payment || !printSettings || autoPrint !== '1' || autoPrintDoneRef.current) return;
+        if (loading || entriesStatus !== 'ready' || !payment || !printSettings || autoPrint !== '1' || autoPrintDoneRef.current) return;
         autoPrintDoneRef.current = true;
         handlePrint();
-    }, [loading, payment, printSettings, autoPrint]);
+    }, [loading, entriesStatus, payment, printSettings, autoPrint]);
 
     const p = payment;
     const t = getSlipLabels();
@@ -452,6 +462,13 @@ export default function RegisterPaymentSlipScreen() {
             ) : !p ? (
                 <View style={styles.emptyContainer}>
                     <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>Payment not found</Text>
+                </View>
+            ) : entriesStatus === 'error' ? (
+                <View style={styles.emptyContainer}>
+                    <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>Could not verify milk entries. Check your connection.</Text>
+                    <Pressable onPress={fetchData} style={{ padding: 12 }}>
+                        <Text style={{ color: colors.primary, fontWeight: '700' }}>Retry</Text>
+                    </Pressable>
                 </View>
             ) : (
                 <ScrollView style={styles.scrollView} contentContainerStyle={{ paddingHorizontal: 6, paddingTop: 6, paddingBottom: insets.bottom + 20 }}>

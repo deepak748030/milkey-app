@@ -39,26 +39,28 @@ export function collectionPaymentValues(row: CollectionPaymentRow): string[] {
         row.bonusAmount != null && Number(row.bonusAmount) !== 0 ? thermalNumber(row.bonusAmount) : '', receiptNumber(row.amount, 2)];
 }
 
-// Conservative widths in physical dots for 20-dot bold condensed text. The
-// renderer also checks actual Android text layout and falls back if it wraps.
-function estimatedWidth(text: string): number {
+// Approximate condensed-font advances at 21 dots, with a safety margin.
+// Android's real onTextLayout measurement is the final authority: if a cell
+// wraps, the whole table retries at 20 dots without dropping any values.
+function estimatedWidth(text: string, fontDots = 20): number {
     let width = 0;
     for (const char of text) {
         if (/[0-9]/.test(char)) width += 10;
-        else if (char === '.' || char === '/' || char === '-' || char === ':') width += 6;
-        else if (char === 'M' || char === 'W') width += 14;
-        else if (/[A-Z]/.test(char)) width += 12;
-        else width += 10;
+        else if (char === '.' || char === '/' || char === '-' || char === ':') width += 5.5;
+        else if (char === 'M' || char === 'W') width += 16;
+        else if (/[A-Z]/.test(char)) width += 11;
+        else if (char === ' ') width += 5;
+        else width += 9.5;
     }
-    return Math.ceil(width + 3);
+    return Math.ceil(width * fontDots / 21 + 5.5);
 }
 
 /** Calculate shared proportional column widths. Unusually wide rows do not
  * force all the other rows to shrink; those rows print as labelled details. */
-export function collectionPaymentWidths(rows: string[][]): number[] {
-    let widths = LABELS.map(estimatedWidth);
+export function collectionPaymentWidths(rows: string[][], fontDots = 20): number[] {
+    let widths = LABELS.map(label => estimatedWidth(label, fontDots));
     for (const row of rows) {
-        const candidate = widths.map((w, i) => Math.max(w, estimatedWidth(row[i] || '')));
+        const candidate = widths.map((w, i) => Math.max(w, estimatedWidth(row[i] || '', fontDots)));
         if (candidate.reduce((sum, w) => sum + w, 0) <= CELL_BUDGET) widths = candidate;
     }
     const remaining = CELL_BUDGET - widths.reduce((sum, w) => sum + w, 0);
@@ -77,13 +79,18 @@ function fallback(values: string[]): string {
  * Any values that cannot fit safely print as complete labelled rows. */
 export function collectionPaymentTable(rows: CollectionPaymentRow[]): string {
     const values = rows.map(collectionPaymentValues);
-    const widths = collectionPaymentWidths(values);
+    // Use a slightly larger table only when every recorded value can fit at
+    // that size. Actual device layout is checked before printing as well.
+    const requiredAt21 = LABELS.map((label, i) => values.reduce(
+        (width, row) => Math.max(width, estimatedWidth(row[i] || '', 21)), estimatedWidth(label, 21)));
+    const fontDots = requiredAt21.reduce((sum, width) => sum + width, 0) <= CELL_BUDGET ? 21 : 20;
+    const widths = collectionPaymentWidths(values, fontDots);
     const headerFallback = left('Date/S Qty FAT SNF Rate') + left('Bonus Amount');
     const encodedRow = (cells: string[], fallbackPayload: string) =>
-        compactPrintRow(cells.join(' | '), fallbackPayload, true, { cells, widths });
+        compactPrintRow(cells.join(' | '), fallbackPayload, true, { cells, widths, fontDots });
     let payload = encodedRow(LABELS, headerFallback);
     for (const row of values) {
-        const fits = row.every((value, i) => estimatedWidth(value) <= widths[i]);
+        const fits = row.every((value, i) => estimatedWidth(value, fontDots) <= widths[i]);
         payload += fits ? encodedRow(row, fallback(row)) : fallback(row);
     }
     return payload;

@@ -4,6 +4,8 @@ export interface CompactCellLayout {
     /** Physical dot widths at 58mm; scaled to the selected printer width. */
     widths: number[];
     alignments?: ('L' | 'C' | 'R')[];
+    /** Optional 58mm table text size in physical dots. */
+    fontDots?: number;
 }
 
 export function compactPrintRow(text: string, fallback: string, bold = false, layout?: CompactCellLayout): string {
@@ -74,35 +76,61 @@ export async function expandCompactPrintRows(
     const uniform = payload.startsWith(UNIFORM_SLIP);
     if (uniform) payload = uniformRows(payload.slice(UNIFORM_SLIP.length));
     if (!payload.includes('<compact>')) return payload;
-    const output: string[] = [];
-    const nativeFallback: string[] = [];
-    let failed = false;
-    for (const line of payload.split('\n')) {
+    type Row = { text: string; fallback: string; bold?: boolean; layout?: CompactCellLayout };
+    const lines = payload.split('\n');
+    const rows: (Row | null)[] = lines.map(line => {
         const match = /^\[L\]<compact>([^<]*)<\/compact>$/.exec(line);
-        if (!match) { output.push(line); nativeFallback.push(line); continue; }
-        let row: { text: string; fallback: string; bold?: boolean; layout?: CompactCellLayout };
+        if (!match) return null;
         try {
-            row = JSON.parse(decodeURIComponent(match[1]));
-            if (typeof row.text !== 'string' || typeof row.fallback !== 'string') throw new Error('Invalid compact row');
-        } catch {
-            output.push('[L]Unable to print row');
-            nativeFallback.push('[L]Unable to print row');
-            failed = true;
+            const row: Row = JSON.parse(decodeURIComponent(match[1]));
+            if (typeof row.text !== 'string' || typeof row.fallback !== 'string') return null;
+            return row;
+        } catch { return null; }
+    });
+    const renderRow = async (row: Row, layout = row.layout) => {
+        const uri = await render(row.text, !!row.bold, layout);
+        if (!uri.startsWith('data:image/')) throw new Error('Invalid image');
+        return `[L]<img>${uri}</img>`;
+    };
+    let tableImages: Map<number, string> | undefined;
+    const renderTable = async () => {
+        const indexes: number[] = [];
+        rows.forEach((row, index) => { if (row?.layout?.cells.length === 7) indexes.push(index); });
+        const preferred = rows[indexes[0]]?.layout?.fontDots === 21 ? 21 : 20;
+        // All entries and headings use the same size. If the larger size does
+        // not fit on this device, re-render the entire table at 20 dots.
+        for (const fontDots of preferred === 21 ? [21, 20] : [20]) {
+            const images = new Map<number, string>();
+            try {
+                for (const index of indexes) {
+                    const row = rows[index]!;
+                    images.set(index, await renderRow(row, { ...row.layout!, fontDots }));
+                }
+                return images;
+            } catch { /* Try the smaller size for the complete table. */ }
+        }
+        // Never silently turn an otherwise ordinary table into a very long
+        // labelled receipt. The caller must report failure before printing.
+        throw new Error('Unable to prepare the milk entries table. Please retry the print.');
+    };
+    const output: string[] = [];
+    for (let index = 0; index < lines.length; index++) {
+        const line = lines[index], row = rows[index];
+        if (!row) {
+            output.push(line.includes('<compact>') ? '[L]Unable to print row' : line);
             continue;
         }
-        const fallback = row.fallback.replace(/\n$/, '');
-        nativeFallback.push(fallback);
-        if (uniform && failed) { output.push(fallback); continue; }
-        try {
-            const uri = await render(row.text, !!row.bold, row.layout);
-            if (!uri.startsWith('data:image/')) throw new Error('Invalid image');
-            output.push(`[L]<img>${uri}</img>`);
-        } catch {
-            failed = true;
-            output.push(fallback);
+        if (uniform && row.layout?.cells.length === 7) {
+            if (!tableImages) tableImages = await renderTable();
+            output.push(tableImages.get(index)!);
+            continue;
+        }
+        try { output.push(await renderRow(row)); }
+        catch {
+            // A long name/equation or an individual non-table capture failure
+            // must not force every entry into the labelled fallback format.
+            output.push(row.fallback.replace(/\n$/, ''));
         }
     }
-    // If any row cannot be measured/captured, do not mix tiny bitmap rows and
-    // native-sized text. Print all values using the native labelled fallback.
-    return (uniform && failed ? nativeFallback : output).join('\n');
+    return output.join('\n');
 }

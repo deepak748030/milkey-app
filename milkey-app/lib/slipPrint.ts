@@ -31,10 +31,24 @@ function header(printSettings: PrintSettings | null | undefined, fallback: strin
     });
 }
 
+/** Preserve the joint slip's existing legacy settlement-display fallbacks. */
+export function collectionPaymentDisplay(p: Payment): { milkAmount: string; advance: number; payable: number } {
+    const milk = p.totalMilkAmount ?? 0;
+    const milkAmount = p.entriesAmount != null && p.extraMilkAmount != null
+        ? `${thermalNumber(p.entriesAmount)} + ${thermalNumber(p.extraMilkAmount)} = ${thermalNumber(milk)}`
+        : milk.toFixed(2);
+    const settled: any[] = Array.isArray((p as any).settledAdvances) ? (p as any).settledAdvances : [];
+    const fromRows = settled.reduce((sum, a: any) => sum + (Number(a?.settledAmount) || Number(a?.amount) || 0), 0);
+    const advance = (p.totalAdvanceDeduction || 0) > 0 ? (p.totalAdvanceDeduction || 0) : fromRows;
+    const payable = (p.netPayable || 0) !== 0 ? (p.netPayable || 0) : milk - advance + (p.previousBalance || 0);
+    return { milkAmount, advance, payable };
+}
+
 /** Thermal payload for a register (farmer) payment slip. */
 export function buildRegisterPaymentSlipPayload(
     p: Payment,
     printSettings: PrintSettings | null | undefined,
+    display?: { milkAmount?: string; advance?: number; payable?: number },
 ): string {
     const t = getSlipLabels();
     let payload = '';
@@ -45,9 +59,9 @@ export function buildRegisterPaymentSlipPayload(
     payload += fmtLeft(`${t.name}:  ${p.farmer?.name || '-'}`);
     payload += fmtLine();
     payload += twoCol(`${t.lastPayment}:`, (p.previousBalance || 0).toFixed(2));
-    payload += twoCol(`${t.milkAmount}:`, (p.totalMilkAmount || 0).toFixed(2));
-    payload += twoCol(`${t.advanceProduct}:`, (p.totalAdvanceDeduction || 0).toFixed(2));
-    payload += twoCol(`${t.totalPayable}:`, (p.netPayable || 0).toFixed(2));
+    payload += twoCol(`${t.milkAmount}:`, display?.milkAmount ?? (p.totalMilkAmount || 0).toFixed(2));
+    payload += twoCol(`${t.advanceProduct}:`, (display?.advance ?? (p.totalAdvanceDeduction || 0)).toFixed(2));
+    payload += twoCol(`${t.totalPayable}:`, (display?.payable ?? (p.netPayable || 0)).toFixed(2));
     payload += twoCol(`${t.paidAmount}:`, (p.amount || 0).toFixed(2));
     payload += fmtLine();
     payload += twoCol(`${t.closingBal}:`, (p.closingBalance || 0).toFixed(2), { bold: true });
@@ -71,6 +85,12 @@ export function buildJointCollectionPaymentSlipPayload(
     collections: CollectionPaymentRow[],
     printSettings: PrintSettings | null | undefined,
 ): string {
+    // A confirmed empty collection has no Milk Entries section or totals.
+    // Reuse the simple payment slip so only one divider separates its details
+    // from the payment rows, and preserve the existing settlement fallbacks.
+    if (collections.length === 0) {
+        return buildRegisterPaymentSlipPayload(p, printSettings, collectionPaymentDisplay(p));
+    }
     const t = getSlipLabels();
     let payload = '';
     // On this receipt the farmer details follow the header divider without
@@ -96,20 +116,15 @@ export function buildJointCollectionPaymentSlipPayload(
     // A compact bitmap table keeps all seven headings and recorded values
     // aligned on 58mm paper; oversized entries use a labelled fallback.
     payload += collectionPaymentTable(collections);
-    if (collections.length === 0) payload += fmtCenter('- No entries -');
     // The reference leaves one small gap before the totals, without a divider.
     payload += feed(1);
     const totalQty = collections.reduce((s, c) => s + (c.quantity || 0), 0);
     const totalAmt = collections.reduce((s, c) => s + (c.amount || 0), 0);
     const avgRate = totalQty > 0 ? totalAmt / totalQty : 0;
-    // Use same values as payment's total if collections empty? fallback to payment total
-    const displayQty = collections.length ? totalQty : (0);
-    const displayAmt = collections.length ? totalAmt : (p.entriesAmount ?? p.totalMilkAmount ?? 0);
-    const displayAvg = collections.length ? avgRate : 0;
     // The reference displays all three totals with two decimal places.
-    const qtyText = `${displayQty.toFixed(2)} L`;
-    const rateText = displayAvg.toFixed(2);
-    const amountText = displayAmt.toFixed(2);
+    const qtyText = `${totalQty.toFixed(2)} L`;
+    const rateText = avgRate.toFixed(2);
+    const amountText = totalAmt.toFixed(2);
     if ([qtyText, rateText, amountText].every(value => value.length <= 10)) {
         payload += threeCol(qtyText, rateText, amountText);
     } else {
@@ -125,28 +140,12 @@ export function buildJointCollectionPaymentSlipPayload(
     // like the reference receipt. Fractional amounts retain both digits.
     const paymentAmount = (value: number) => value.toFixed(2).replace(/\.00$/, '');
     payload += twoCol(`${t.lastPayment} :`, paymentAmount(p.previousBalance || 0));
-    // Only show a split when it was actually saved with the payment.
-    const hasSavedSplit = p.entriesAmount != null && p.extraMilkAmount != null;
-    const milkAmountValue = p.totalMilkAmount ?? 0;
-    const milkEquation = hasSavedSplit
-        ? `${thermalNumber(p.entriesAmount)} + ${thermalNumber(p.extraMilkAmount)} = ${thermalNumber(milkAmountValue)}`
-        : paymentAmount(milkAmountValue);
+    const settlement = collectionPaymentDisplay(p);
+    const milkEquation = p.entriesAmount != null && p.extraMilkAmount != null
+        ? settlement.milkAmount : paymentAmount(p.totalMilkAmount ?? 0);
     payload += collectionPaymentMilkEquation(`${t.milkAmount} :`, milkEquation);
-    // Advance / Total payable exactly like the Payment screen; if an older payment has
-    // no stored advance value, the settled advances of the payment are summed instead.
-    const settledAdvances: any[] = Array.isArray((p as any).settledAdvances) ? (p as any).settledAdvances : [];
-    const advanceFromRows = settledAdvances.reduce(
-        (sum, a: any) => sum + (Number(a?.settledAmount) || Number(a?.amount) || 0),
-        0,
-    );
-    // Preserve the existing legacy display fallback: older API records may
-    // contain schema-default zeros rather than a recorded settlement value.
-    const advanceValue = (p.totalAdvanceDeduction || 0) > 0 ? (p.totalAdvanceDeduction || 0) : advanceFromRows;
-    const payableValue = (p.netPayable || 0) !== 0
-        ? (p.netPayable || 0)
-        : milkAmountValue - advanceValue + (p.previousBalance || 0);
-    payload += twoCol(`${t.advanceProduct} :`, paymentAmount(advanceValue));
-    payload += twoCol(`${t.totalPayable} :`, paymentAmount(payableValue));
+    payload += twoCol(`${t.advanceProduct} :`, paymentAmount(settlement.advance));
+    payload += twoCol(`${t.totalPayable} :`, paymentAmount(settlement.payable));
     payload += twoCol(`${t.paidAmount} :`, paymentAmount(p.amount || 0));
     payload += fmtLine();
     payload += twoCol(`${t.closingBal} :`, paymentAmount(p.closingBalance || 0), { bold: true });

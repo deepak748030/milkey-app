@@ -14,7 +14,7 @@ import * as Sharing from 'expo-sharing';
 import { ToastAndroid, Platform as RNPlatform } from 'react-native';
 import { farmersApi, advancesApi, paymentsApi, printSettingsApi, milkCollectionsApi, Farmer, Advance, Payment, FarmerPaymentSummary, PrintSettings } from '@/lib/milkeyApi';
 import { useBluetoothPrinter } from '@/hooks/useBluetoothPrinter';
-import { buildRegisterPaymentSlipPayload, buildJointCollectionPaymentSlipPayload, buildFarmersListPayload } from '@/lib/slipPrint';
+import { buildRegisterPaymentSlipPayload, buildJointCollectionPaymentSlipPayload, buildFarmersListPayload, collectionPaymentDisplay } from '@/lib/slipPrint';
 import { brandedHeaderHtml, brandedFooterHtml, brandedHeader, brandedFooter, twoCol, line as fmtLine, left as fmtLeft } from '@/lib/printFormat';
 import { getThermalSlipLabels } from '@/lib/printTranslations';
 import { SuccessModal } from '@/components/SuccessModal';
@@ -599,6 +599,8 @@ export default function RegisterScreen() {
             try {
                 let collections: any[] = [];
                 let hasSnapshots = Array.isArray(p.collectionSnapshots);
+                // Do not treat a failed/missing lookup as a confirmed empty list.
+                let entriesVerified = hasSnapshots;
                 if (hasSnapshots) collections = p.collectionSnapshots!;
                 // 1) The collections this settlement paid — GET /payments/:id populates
                 //    them, so they are the exact purchase entries of the slip.
@@ -613,6 +615,7 @@ export default function RegisterScreen() {
                         const d = (detail as any)?.response;
                         if (detail.success && Array.isArray(d?.collectionSnapshots)) {
                             hasSnapshots = true;
+                            entriesVerified = true;
                             collections = d.collectionSnapshots;
                         } else if (detail.success && Array.isArray(d?.settledCollections)) {
                             collections = d.settledCollections.filter((r: any) => r && typeof r === 'object' && r._id);
@@ -637,21 +640,36 @@ export default function RegisterScreen() {
                         };
                         try {
                             const unpaid = await milkCollectionsApi.getAll({ ...base, isPaid: false });
-                            if (unpaid.success) collections = (unpaid.response as any)?.data || [];
+                            const unpaidRows = (unpaid.response as any)?.data;
+                            if (unpaid.success && Array.isArray(unpaidRows)) collections = unpaidRows;
                         } catch { }
                         if (collections.length === 0) {
                             try {
                                 const all = await milkCollectionsApi.getAll(base);
-                                if (all.success) collections = (all.response as any)?.data || [];
+                                const allRows = (all.response as any)?.data;
+                                if (all.success && Array.isArray(allRows)) {
+                                    collections = allRows;
+                                    const count = Number((all.response as any)?.count);
+                                    entriesVerified = allRows.length > 0 || !Number.isFinite(count) || count === 0;
+                                }
                             } catch { }
                         }
                     }
                 } catch { }
-                const payload = collections.length || hasSnapshots
+                // Existing rows are proof of data; an empty result is only
+                // trusted after a snapshot or unfiltered lookup succeeded.
+                if (collections.length > 0) entriesVerified = true;
+                if (!entriesVerified) {
+                    showAlert('Milk entries unavailable', 'Could not verify milk entries. Check your connection and try printing again.');
+                    return;
+                }
+                // An empty saved snapshot is still a payment without entries.
+                // Both direct printing and the slip screen use the simple slip.
+                const payload = collections.length > 0
                     ? buildJointCollectionPaymentSlipPayload(p, collections, printSettings)
-                    : buildRegisterPaymentSlipPayload(p, printSettings);
+                    : buildRegisterPaymentSlipPayload(p, printSettings, hasSnapshots ? collectionPaymentDisplay(p) : undefined);
                 const printed = await printText(payload);
-                if (!printed) showAlert('Print failed', 'Check the Bluetooth printer connection and try again.');
+                if (!printed) showAlert('Print failed', 'The slip could not be prepared or printed. Check the Bluetooth printer and try again.');
             } catch (e) {
                 console.error('Direct print error:', e);
                 showAlert('Print failed', 'Check the Bluetooth printer connection and try again.');

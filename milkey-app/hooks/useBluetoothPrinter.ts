@@ -758,6 +758,9 @@ function useBluetoothPrinterController(): BluetoothPrinterContextValue {
             try {
                 finalPayload = await preprocessPayloadForDevanagari(payload, widthMM);
             } catch (preErr: any) {
+                // Joint payment tables must not be sent as unexpanded tags or
+                // silently degraded to multi-line entries on capture failure.
+                if (payload.startsWith('[L]<uniform-slip>\n')) throw preErr;
             }
 
             let refreshedBonded = lastBondedListRef.current;
