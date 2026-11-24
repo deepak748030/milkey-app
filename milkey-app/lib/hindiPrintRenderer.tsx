@@ -24,6 +24,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Platform, View, Text, PixelRatio } from 'react-native';
 import ViewShot from 'react-native-view-shot';
 import { expandCompactPrintRows } from './compactPrint';
+import type { CompactCellLayout } from './compactPrint';
 
 // 58mm @ 203dpi ≈ 384 dots, 80mm @ 203dpi ≈ 576 dots.
 const WIDTH_DOTS_58 = 384;
@@ -41,8 +42,9 @@ interface RenderJob {
     bold: boolean;
     big: boolean;
     widthDots: number;
-    /** Small monospace bitmap for compact, multi-column payment rows. */
+    /** Bitmap for compact, multi-column payment rows. */
     compact?: boolean;
+    cellLayout?: CompactCellLayout;
     /** Optional right-side text for two-column rows (`[L]a[R]b`). */
     rightText?: string;
     rightBold?: boolean;
@@ -92,11 +94,19 @@ export async function preprocessPayloadForDevanagari(
     // The payment table needs more than 32 native characters on 58mm paper.
     // Expand compact rows even for English slips; if capture is unavailable,
     // the row's complete labelled fallback is printed instead.
-    payload = await expandCompactPrintRows(payload, async (text, bold) => {
+    payload = await expandCompactPrintRows(payload, async (text, bold, cellLayout) => {
         if (Platform.OS === 'web') throw new Error('Bitmap capture unavailable');
+        if (cellLayout && (cellLayout.cells.length < 1 || cellLayout.cells.length > 7 ||
+            cellLayout.widths.length !== cellLayout.cells.length ||
+            cellLayout.widths.some(width => !Number.isFinite(width) || width <= 0) ||
+            cellLayout.widths.reduce((sum, width) => sum + width, 0) > 376 - 3 * (cellLayout.cells.length - 1) ||
+            (cellLayout.alignments && (cellLayout.alignments.length !== cellLayout.cells.length ||
+                cellLayout.alignments.some(value => !['L', 'C', 'R'].includes(value)))))) {
+            throw new Error('Invalid compact cell layout');
+        }
         return enqueue({
-            key: JSON.stringify({ compact: true, text, bold, widthDots }),
-            text, align: 'L', bold, big: false, widthDots, compact: true,
+            key: JSON.stringify({ compact: true, text, bold, widthDots, cellLayout }),
+            text, align: 'L', bold, big: false, widthDots, compact: true, cellLayout,
         });
     });
     if (!DEVANAGARI_RE.test(payload)) return payload;
@@ -178,6 +188,10 @@ export function HindiPrintRendererHost() {
     const queueRef = useRef<RenderJob[]>([]);
     const shotRef = useRef<ViewShot | null>(null);
     const busyRef = useRef(false);
+    const measuredRef = useRef<{ key: string; cells: (boolean | null)[] } | null>(null);
+    if (job?.cellLayout && measuredRef.current?.key !== job.key) {
+        measuredRef.current = { key: job.key, cells: job.cellLayout.cells.map(value => value ? null : true) };
+    }
 
     useEffect(() => {
         pushJob = (next: RenderJob) => {
@@ -197,6 +211,20 @@ export function HindiPrintRendererHost() {
         // Defer one frame so the View has actually laid out before capture.
         const timer = setTimeout(async () => {
             try {
+                // Slower Android devices may deliver text-layout events after
+                // the first frame. Wait briefly rather than prematurely using
+                // the multi-line fallback; never capture unmeasured text.
+                if (job.cellLayout) {
+                    for (let attempt = 0; attempt < 10 && !cancelled; attempt++) {
+                        const result = measuredRef.current?.key === job.key ? measuredRef.current.cells : null;
+                        if (result?.every(fits => fits !== null)) break;
+                        await new Promise<void>(resolve => setTimeout(resolve, 75));
+                    }
+                    if (cancelled) return;
+                    if (measuredRef.current?.key !== job.key || measuredRef.current.cells.some(fits => fits !== true)) {
+                        throw new Error('Compact text did not fit or layout was not measured');
+                    }
+                }
                 if (!shotRef.current?.capture) throw new Error('ViewShot ref not ready');
                 const result = await shotRef.current.capture();
                 // KEEP the full data URI (`data:image/png;base64,xxx`).
@@ -219,7 +247,7 @@ export function HindiPrintRendererHost() {
                     setJob(next);
                 }
             }
-        }, 60);
+        }, 120);
         return () => { cancelled = true; clearTimeout(timer); };
     }, [job]);
 
@@ -251,22 +279,50 @@ export function HindiPrintRendererHost() {
                         width: job.widthDots,
                     }}
                 >
-                    <HindiLineCanvas job={job} />
+                    <HindiLineCanvas job={job} onCellLayout={(index, fits) => {
+                        if (measuredRef.current?.key === job.key) measuredRef.current.cells[index] = fits;
+                    }} />
                 </ViewShot>
             ) : null}
         </View>
     );
 }
 
-function HindiLineCanvas({ job }: { job: RenderJob }) {
+function HindiLineCanvas({ job, onCellLayout }: { job: RenderJob; onCellLayout: (index: number, fits: boolean) => void }) {
     // Convert physical printer dots into React Native DIPs so that after
     // PixelRatio upscaling the captured bitmap lands on exactly widthDots.
     const pr = PixelRatio.get() || 1;
     const widthDip = job.widthDots / pr;
-    // Font sizes are in DIPs too — pick values that look right at the
-    // resulting pixel size on a 58mm receipt.
-    // 13 physical pixels in a monospace font fit a 42-character row within
-    // 384 dots, including margins; normal Hindi line sizing is unchanged.
+    // Seven separate condensed bold cells use 20 physical dots (rather than
+    // the old 13-dot bitmap), making their strokes larger and darker.
+    if (job.cellLayout) {
+        const scale = job.widthDots / WIDTH_DOTS_58;
+        return (
+            <View style={{ width: widthDip, backgroundColor: '#FFFFFF', paddingVertical: 4 / pr,
+                paddingHorizontal: 4 * scale / pr, flexDirection: 'row', alignItems: 'center' }}>
+                {job.cellLayout.cells.map((cell, index) => {
+                    const cellWidth = job.cellLayout!.widths[index] * scale / pr;
+                    return (
+                        <Text key={index} allowFontScaling={false}
+                            onTextLayout={event => {
+                                if (!cell) return;
+                                const lines = event.nativeEvent.lines;
+                                onCellLayout(index, lines.length === 1 && lines[0].width <= cellWidth + 0.5);
+                            }}
+                            style={{ width: cellWidth, marginLeft: index ? 3 * scale / pr : 0,
+                                color: '#000000', fontSize: 20 / pr, fontFamily: 'sans-serif-condensed',
+                                fontWeight: '700', includeFontPadding: false,
+                                textAlign: job.cellLayout!.alignments
+                                    ? job.cellLayout!.alignments[index] === 'C' ? 'center' : job.cellLayout!.alignments[index] === 'R' ? 'right' : 'left'
+                                    : index === 0 ? 'left' : 'right' }}>
+                            {cell}
+                        </Text>
+                    );
+                })}
+            </View>
+        );
+    }
+    // Keep other Hindi and legacy compact jobs unchanged.
     const fontSize = job.compact ? 13 / pr : job.big ? 32 / pr : 26 / pr;
     const fontWeight = job.bold ? '700' : '400';
     const justifyContent =
