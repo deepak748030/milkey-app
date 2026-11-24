@@ -405,7 +405,11 @@ export default function RegisterPaymentSlipScreen() {
         const success = await printText(generateThermalPayload());
         if (success) return;
 
-        showToast(printerError || 'Slip could not be prepared or printed. Check the printer and try again.');
+        if (collections.length > 0) {
+            Alert.alert('Print failed', 'The payment slip may be incomplete. Check the printer, then reprint the complete slip.');
+        } else {
+            showToast(printerError || 'Slip could not be prepared or printed. Check the printer and try again.');
+        }
     };
 
     // Manual print remains available without a connected Bluetooth printer via

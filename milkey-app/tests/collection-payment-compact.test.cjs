@@ -33,7 +33,7 @@ test('photo entries and bonus remain under the same seven complete headings', ()
     const values = rows.map(collectionPaymentValues), widths=collectionPaymentWidths(values);
     const payload=collectionPaymentTable(rows), compact=encodedRows(payload);
     assert.equal(compact.length, 6); assert.equal(compact[0].bold,true);
-    assert.deepEqual(cells(compact[0]), ['Date/S','Qty','FAT','SNF','Rate','Bonus','Amount']);
+    assert.deepEqual(cells(compact[0]), ['Date/S','Qty','FAT','SNF','Rate','Bonus','Amt']);
     values.forEach((row,i)=>assert.deepEqual(cells(compact[i+1]),[...row]));
     assert.ok(compact.every(row=>row.layout.widths.reduce((sum, w)=>sum+w, 0)===358));
     assert.match(compact[2].text,/13\/11-E/); assert.match(compact[4].text,/14\/11-M/);
@@ -47,7 +47,7 @@ test('photo settlement has all rows, compact milk equation and unchanged saved p
     const rows=encodedRows(payload);
     assert.equal(rows.length,5); // table header + four entries
     assert.match(payload,/\[L\]Milk Amount\s*: +1494\.5\+505\.5=2000\n/);
-    assert.match(payload,/14\.80 L\[C\]100\.98\[R\]1494\.50/);
+    assert.match(payload,/14\.8 L\[C\]100\.9\[R\]1494\.5/);
     for (const fragment of ['-50','1450','1500']) assert.ok(payload.includes(fragment));
     assert.ok(payload.includes('Advance / Product :[R]500'));
     assert.equal(JSON.stringify({data,payment}),before);
@@ -61,7 +61,7 @@ test('extreme records remain complete in the table and stop safely if they canno
     assert.equal(rows[0].layout.fontDots,16);
     assert.deepEqual(rows[1].layout.cells,[...collectionPaymentValues(enormous)]);
     await assert.rejects(()=>expandCompactPrintRows(payload,async(_text,_bold,layout)=>{
-        if(layout.cells.length===7 && layout.cells.includes('12345678901.25')) throw Error('cell cannot fit');
+        if(layout.cells.length===7 && layout.cells.includes('12345678901.2')) throw Error('cell cannot fit');
         return 'data:image/png;base64,row';
     }),/Unable to prepare the milk entries table/);
 });
@@ -96,7 +96,7 @@ test('real Bluetooth preprocessing renders English compact rows and safely falls
     mod.exports.setTestPush(null);
     // Different values avoid the renderer cache, exercising capture failure.
     const missing=await mod.exports.preprocessPayloadForDevanagari(collectionPaymentTable([{...data[0],quantity:7.33}]),58);
-    assert.doesNotMatch(missing,/<compact>/); assert.match(missing,/7\.33/);
+    assert.doesNotMatch(missing,/<compact>/); assert.match(missing,/7\.3/);
 });
 
 test('both Collection payment print routes use the shared builder with bonus snapshots', () => {
@@ -118,17 +118,17 @@ test('reference receipt columns, blank bonus, totals and payment section stay in
     const widths=collectionPaymentWidths(photoRows.map(collectionPaymentValues));
     const rows=encodedRows(payload);
     assert.equal(rows.length,4);
-    assert.deepEqual(cells(rows[0]),['Date/S','Qty','FAT','SNF','Rate','Bonus','Amount']);
-    assert.deepEqual(cells(rows[1]),['06/10-M','2.0','2.0','2.0','2.0','25','150.00']);
-    assert.deepEqual(cells(rows[2]),['06/10-M','2.0','2.0','2.0','2.0','','30.00']);
-    assert.deepEqual(cells(rows[3]),['06/10-M','2.0','2.0','2.0','2.0','36','145.31']);
+    assert.deepEqual(cells(rows[0]),['Date/S','Qty','FAT','SNF','Rate','Bonus','Amt']);
+    assert.deepEqual(cells(rows[1]),['06/10-M','2.0','2.0','2.0','2.0','25','150.0']);
+    assert.deepEqual(cells(rows[2]),['06/10-M','2.0','2.0','2.0','2.0','','30.0']);
+    assert.deepEqual(cells(rows[3]),['06/10-M','2.0','2.0','2.0','2.0','36','145.3']);
     assert.ok(rows.every(row=>row.layout.widths.reduce((sum,w)=>sum+w,0)===358));
     assert.match(payload,/Date :  01\/10\/26 - 10\/10\/26/);
-    assert.match(payload,/<\/compact>\n\n\[L\]6\.00 L\[C\]54\.22\[R\]325\.31\n\[L\]<compact-section-end>\n\[L\]\.\.+\n\[C\]<b>Payment Slip/);
+    assert.match(payload,/<\/compact>\n\n\[L\]6\.0 L\[C\]54\.2\[R\]325\.3\n\[L\]<compact-section-end>\n\[L\]\.\.+\n\[C\]<b>Payment Slip/);
     const order=['Last Payment :[R]0','2605 + 0 = -3921','Advance / Product :[R]500','Total Payable :[R]500','Paid Amount :[R]-374','Closing Bal :</b>[R]<b>-126.50'];
     let position=0; for(const part of order){position=payload.indexOf(part,position);assert.notEqual(position,-1,part);position+=part.length;}
-    assert.deepEqual([...collectionPaymentValues({...photoRows[0],quantity:2.345,fat:2.125,amount:150.456})].slice(1,4), ['2.345','2.125','2.0']);
-    assert.equal(collectionPaymentValues({...photoRows[0],amount:150.456})[6], '150.456');
+    assert.deepEqual([...collectionPaymentValues({...photoRows[0],quantity:2.345,fat:2.125,amount:150.456})].slice(1,4), ['2.3','2.1','2.0']);
+    assert.equal(collectionPaymentValues({...photoRows[0],amount:150.456})[6], '150.4');
 });
 
 test('actual reported print values fit the seven enlarged cells and milk equation uses native text', () => {
@@ -143,11 +143,11 @@ test('actual reported print values fit the seven enlarged cells and milk equatio
     const payload=buildJointCollectionPaymentSlipPayload(p,photo,{dairyName:'Madhusudan',address:'Jhalmuri'});
     const rows=encodedRows(payload);
     assert.equal(rows.length,5);
-    assert.deepEqual(rows[0].layout.cells,['Date/S','Qty','FAT','SNF','Rate','Bonus','Amount']);
+    assert.deepEqual(rows[0].layout.cells,['Date/S','Qty','FAT','SNF','Rate','Bonus','Amt']);
     photo.forEach((row,i)=>assert.deepEqual(rows[i+1].layout.cells,[...collectionPaymentValues(row)]));
     assert.ok(rows.every(row=>row.bold && row.layout.widths.reduce((a,b)=>a+b,0)===358));
     assert.match(payload,/\[L\]Milk Amount\s*: +911\.77\+0=911\.77\n/);
-    assert.match(payload,/20\.50 L\[C\]44\.48\[R\]911\.77/);
+    assert.match(payload,/20\.5 L\[C\]44\.4\[R\]911\.7/);
     assert.match(payload,/Closing Bal :<\/b>\[R\]<b>-138\.23/);
     assert.equal(JSON.stringify({p,photo}),original);
 });
@@ -192,7 +192,7 @@ test('entries heading capture failure does not convert the table into multi-line
         return 'data:image/png;base64,dGVzdA==';
     });
     assert.equal(table.length,data.length+1);
-    assert.deepEqual(table[0],['Date/S','Qty','FAT','SNF','Rate','Bonus','Amount']);
+    assert.deepEqual(table[0],['Date/S','Qty','FAT','SNF','Rate','Bonus','Amt']);
     assert.doesNotMatch(out,/<compact>|<compact-section|<uniform-slip>|Date\/S: 13\/11/);
     assert.ok(out.includes('[C]<b>: Milk Entries :</b>'));
 });
@@ -204,7 +204,7 @@ test('only the entries section uses bitmap cells and keeps the existing table an
     assert.ok(layouts.some(x=>x.cells.length===1));
     assert.ok(layouts.some(x=>x.cells.length===3));
     assert.equal(layouts.filter(x=>x.cells.length===7).length,5);
-    const summary=layouts.find(x=>x.cells.length===3 && x.cells[0].includes('14.80'));
+    const summary=layouts.find(x=>x.cells.length===3 && x.cells[0].includes('14.8'));
     assert.deepEqual(summary.alignments,['R','R','R']);
     assert.deepEqual(summary.widths,[126,174,70]);
     assert.ok(!layouts.some(x=>x.cells.some(cell=>/Paid Amount|Prem Singh|Madhusudan/i.test(cell))));
@@ -243,8 +243,8 @@ test('reference farmer and payment sections use native text while totals keep co
     const out=await expandCompactPrintRows(payload,async (_text,_bold,layout)=>{layouts.push(layout); return 'data:image/png;base64,dGVzdA==';});
     for(const text of ['[L]Code :  01','[L]Name :  Premveer Singh','[L]Address :  Jhalmuri','[L]Last Payment :[R]-50','[L]Advance / Product :[R]500','[L]Total Payable :[R]500','[L]Paid Amount :[R]-374','[L]<b>Closing Bal :</b>[R]<b>-126.50']) assert.ok(out.includes(text),text);
     assert.match(out,/\[L\]Milk Amount\s*: +2605 \+ 0 = -3921\n/);
-    const summary=layouts.find(x=>x.cells[0]==='6.00 L');
-    assert.deepEqual(summary.cells,['6.00 L','54.22','325.31']);
+    const summary=layouts.find(x=>x.cells[0]==='6.0 L');
+    assert.deepEqual(summary.cells,['6.0 L','54.2','325.3']);
     assert.deepEqual(summary.widths,[126,174,70]); assert.deepEqual(summary.alignments,['R','R','R']);
     assert.equal(JSON.stringify({p,rows}),original);
 });
@@ -267,11 +267,11 @@ test('six-row reference receipt preserves every section, separator and recorded 
     const entryHeading=ordered.findIndex(row=>Array.isArray(row) && row[0]===': Milk Entries :');
     const paymentHeading=ordered.indexOf('[C]<b>Payment Slip :</b>');
     assert.ok(entryHeading<tableHeader && tableHeader<paymentHeading);
-    assert.deepEqual(ordered[tableHeader],['Date/S','Qty','FAT','SNF','Rate','Bonus','Amount']);
+    assert.deepEqual(ordered[tableHeader],['Date/S','Qty','FAT','SNF','Rate','Bonus','Amt']);
     rows.forEach((row,i)=>assert.deepEqual(ordered[tableHeader+1+i],[...collectionPaymentValues(row)]));
     // The pictured totals do not add up to its six rows. Do not copy them:
     // the receipt must show the actual totals from the saved entries.
-    assert.deepEqual(ordered[tableHeader+7],['12.00 L','54.22','650.62']);
+    assert.deepEqual(ordered[tableHeader+7],['12.0 L','54.2','650.6']);
     assert.equal(ordered[tableHeader+8],rule);
     assert.deepEqual(ordered.slice(paymentHeading+1,paymentHeading+6),[
         '[L]Last Payment :[R]0','[L]Milk Amount :   2605 + 0 = -3921','[L]Advance / Product :[R]500','[L]Total Payable :[R]500','[L]Paid Amount :[R]-374',
@@ -301,14 +301,14 @@ test('both photographed multi-line failures keep all ordinary entries in the sev
             return 'data:image/png;base64,dGVzdA==';
         });
         assert.equal(tableJobs.length,source.length+1);
-        assert.deepEqual(tableJobs[0].cells,['Date/S','Qty','FAT','SNF','Rate','Bonus','Amount']);
+        assert.deepEqual(tableJobs[0].cells,['Date/S','Qty','FAT','SNF','Rate','Bonus','Amt']);
         source.forEach((row,i)=>assert.deepEqual(tableJobs[i+1].cells,[...collectionPaymentValues(row)]));
         assert.equal(new Set(tableJobs.map(job=>job.fontDots)).size,1);
         assert.doesNotMatch(out,/Date\/S:|FAT:|Bonus Amount|<compact>|<uniform-slip>/);
         assert.equal(JSON.stringify(source),before);
         if(source===right) {
             assert.equal(tableJobs[0].fontDots,21);
-            assert.match(payload,/45\.04 L\[C\]52\.99\[R\]2386\.45/);
+            assert.match(payload,/45\.0 L\[C\]52\.9\[R\]2386\.4/);
         }
     }
 });
@@ -388,7 +388,7 @@ test('empty receipts omit the whole entries section and have one detail-to-payme
     const withEntry=buildJointCollectionPaymentSlipPayload(payment,[data[0]],settings);
     assert.match(withEntry,/Milk Entries/);
     assert.equal(encodedRows(withEntry).length,2);
-    assert.match(withEntry,/3\.50 L\[C\]85\.00\[R\]297\.50/);
+    assert.match(withEntry,/3\.5 L\[C\]85\.0\[R\]297\.5/);
 });
 
 test('entry lookup failures do not print a falsely empty payment slip', async () => {
@@ -441,7 +441,7 @@ test('slip screen distinguishes empty snapshots and successful lookups from erro
 
 test('larger entry values shrink only the table while header and payment remain identical', async () => {
     const settings={dairyName:'Madhusudan',address:'Jhalmuri',mobileNumber:'7489301982',extraInfo:'Yes !'};
-    const wide={date:'2026-11-15',quantity:123.45,fat:12.34,snf:8.79,rate:123.45,bonusAmount:123.45,amount:12345.67};
+    const wide={date:'2026-11-15',quantity:12345.45,fat:123.34,snf:123.79,rate:12345.45,bonusAmount:12345.45,amount:1234567.67};
     const usual=buildJointCollectionPaymentSlipPayload(payment,[data[0]],settings);
     const larger=buildJointCollectionPaymentSlipPayload(payment,[wide],settings);
     const tableRows=encodedRows(larger);
@@ -476,4 +476,30 @@ test('device font measurement retries the whole table below 20 dots without chan
     assert.equal((output.match(/base64,table18/g)||[]).length,data.length+1);
     assert.match(output,/\[C\]<b>MADHUSUDAN<\/b>/);
     assert.match(output,/\[L\]Paid Amount :\[R\]1500/);
+});
+
+test('milk entries display one decimal by truncation only, preserving stored and payment values', async () => {
+    const {milkEntryDisplayNumber}=load('./collectionPaymentTable');
+    for(const [num,expected] of [[23.96,'23.9'],[23.99,'23.9'],[0.06,'0.0'],[-23.96,'-23.9'],[5,'5.0'],[1e-7,'0.0'],[1e21,'1000000000000000000000.0']]) {
+        assert.equal(milkEntryDisplayNumber(num),expected);
+    }
+    assert.equal(milkEntryDisplayNumber(null),'-');
+    assert.equal(milkEntryDisplayNumber(25,false),'25');
+    assert.equal(milkEntryDisplayNumber(25.99,false),'25.9');
+    const entries=[
+        {date:'2026-11-22',shift:'morning',quantity:0.6,fat:4.89,snf:8.99,rate:23.96,bonusAmount:21.35,amount:234.85},
+        {date:'2026-11-23',shift:'evening',quantity:0.7,fat:4.4,snf:8.0,rate:30,bonusAmount:0,amount:239.8},
+    ];
+    const p={...payment,entriesAmount:474.65,extraMilkAmount:500,totalMilkAmount:974.65,netPayable:924.65,closingBalance:-75.35};
+    const original=JSON.stringify({entries,p});
+    const payload=buildJointCollectionPaymentSlipPayload(p,entries,{dairyName:'Madhusudan'});
+    const rows=encodedRows(payload);
+    assert.deepEqual(rows[0].layout.cells,['Date/S','Qty','FAT','SNF','Rate','Bonus','Amt']);
+    assert.deepEqual(rows[1].layout.cells,['22/11-M','0.6','4.8','8.9','23.9','21.3','234.8']);
+    assert.deepEqual(rows[2].layout.cells,['23/11-E','0.7','4.4','8.0','30.0','','239.8']);
+    assert.match(payload,/\[L\]1\.3 L\[C\]365\.1\[R\]474\.6/);
+    assert.match(payload,/474\.65\+500=974\.65/);
+    assert.match(payload,/Total Payable :\[R\]924\.65/);
+    assert.match(payload,/Closing Bal :<\/b>\[R\]<b>-75\.35/);
+    assert.equal(JSON.stringify({entries,p}),original);
 });

@@ -1,5 +1,4 @@
 import { left, twoCol } from './printFormat';
-import { thermalNumber } from './thermalTable';
 import { compactPrintRow } from './compactPrint';
 
 export interface CollectionPaymentRow {
@@ -13,7 +12,7 @@ export interface CollectionPaymentRow {
     amount: number;
 }
 
-const LABELS = ['Date/S', 'Qty', 'FAT', 'SNF', 'Rate', 'Bonus', 'Amount'];
+const LABELS = ['Date/S', 'Qty', 'FAT', 'SNF', 'Rate', 'Bonus', 'Amt'];
 // Usable dots at 58mm: 384 minus side margins and the six column gaps.
 const CELL_BUDGET = 358;
 
@@ -25,18 +24,28 @@ function dateShift(value: string, shift?: string): string {
     return `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}${suffix ? `-${suffix}` : ''}`;
 }
 
-// Match the receipt's minimum decimal places without rounding away saved digits.
-function receiptNumber(value: number | null | undefined, decimals: number): string {
-    const text = thermalNumber(value);
-    if (text === '-' || /e/i.test(text)) return text;
-    const [whole, fraction = ''] = text.split('.');
-    return `${whole}.${fraction.padEnd(decimals, '0')}`;
+// Display only one decimal, dropping later digits rather than rounding. Work
+// from the decimal string (including scientific notation) so floating point
+// multiplication cannot accidentally turn 23.96 into 23.8. Saved values and
+// settlement calculations are not changed.
+export function milkEntryDisplayNumber(value: number | null | undefined, showWholeDecimal = true): string {
+    if (value == null || !Number.isFinite(Number(value))) return '-';
+    const text = String(Number(value));
+    const sign = text.startsWith('-') ? '-' : '';
+    const [coefficient, exponentText] = text.replace(/^-/, '').toLowerCase().split('e');
+    const [whole, fraction = ''] = coefficient.split('.');
+    const digits = whole + fraction;
+    const point = whole.length + (exponentText ? Number(exponentText) : 0);
+    const integerPart = point <= 0 ? '0' : digits.slice(0, point).padEnd(point, '0');
+    const decimalPart = point < 0 ? '0' : (digits[point] || '0');
+    const isWhole = Number.isInteger(Number(value));
+    return sign + integerPart + (showWholeDecimal || !isWhole ? `.${decimalPart}` : '');
 }
 
 export function collectionPaymentValues(row: CollectionPaymentRow): string[] {
-    return [dateShift(row.date, row.shift), receiptNumber(row.quantity, 1), receiptNumber(row.fat, 1),
-        receiptNumber(row.snf, 1), receiptNumber(row.rate, 1),
-        row.bonusAmount != null && Number(row.bonusAmount) !== 0 ? thermalNumber(row.bonusAmount) : '', receiptNumber(row.amount, 2)];
+    return [dateShift(row.date, row.shift), milkEntryDisplayNumber(row.quantity), milkEntryDisplayNumber(row.fat),
+        milkEntryDisplayNumber(row.snf), milkEntryDisplayNumber(row.rate),
+        row.bonusAmount != null && Number(row.bonusAmount) !== 0 ? milkEntryDisplayNumber(row.bonusAmount, false) : '', milkEntryDisplayNumber(row.amount)];
 }
 
 // Approximate condensed-font advances at 21 dots, with a safety margin.
@@ -86,7 +95,7 @@ export function collectionPaymentTable(rows: CollectionPaymentRow[]): string {
     let fontDots = 21;
     while (fontDots > 16 && !fitsAt(fontDots)) fontDots--;
     const widths = collectionPaymentWidths(values, fontDots);
-    const headerFallback = left('Date/S Qty FAT SNF Rate') + left('Bonus Amount');
+    const headerFallback = left('Date/S Qty FAT SNF Rate') + left('Bonus Amt');
     const encodedRow = (cells: string[], fallbackPayload: string) =>
         compactPrintRow(cells.join(' | '), fallbackPayload, true, { cells, widths, fontDots });
     let payload = encodedRow(LABELS, headerFallback);
