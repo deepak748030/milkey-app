@@ -1,5 +1,5 @@
 import { thermalNumber } from './thermalTable';
-import { collectionPaymentTable, collectionPaymentMilkEquation, CollectionPaymentRow } from './collectionPaymentTable';
+import { collectionPaymentTable, collectionPaymentMilkEquation, milkEntryDisplayNumber, CollectionPaymentRow } from './collectionPaymentTable';
 import { uniformPaymentSlip, COMPACT_SECTION_START, COMPACT_SECTION_END } from './compactPrint';
 /**
  * Shared thermal-printer payload builders for register & selling payment slips.
@@ -122,10 +122,14 @@ export function buildJointCollectionPaymentSlipPayload(
     const totalQty = collections.reduce((s, c) => s + (c.quantity || 0), 0);
     const totalAmt = collections.reduce((s, c) => s + (c.amount || 0), 0);
     const avgRate = totalQty > 0 ? totalAmt / totalQty : 0;
-    // The reference displays all three totals with two decimal places.
-    const qtyText = `${totalQty.toFixed(2)} L`;
-    const rateText = avgRate.toFixed(2);
-    const amountText = totalAmt.toFixed(2);
+    // One displayed decimal in Part 2, without changing the source values or
+    // the quantity/amount/average calculations used for these totals.
+    // Suppress floating-point summation noise (e.g. 0.6 + 0.7) before
+    // truncating the display; calculations themselves retain their values.
+    const displayTotal = (value: number) => milkEntryDisplayNumber(Number(value.toPrecision(15)));
+    const qtyText = `${displayTotal(totalQty)} L`;
+    const rateText = displayTotal(avgRate);
+    const amountText = displayTotal(totalAmt);
     if ([qtyText, rateText, amountText].every(value => value.length <= 10)) {
         payload += threeCol(qtyText, rateText, amountText);
     } else {

@@ -7,6 +7,7 @@ import {
     HindiPrintRendererHost,
     preprocessPayloadForDevanagari,
 } from '../lib/hindiPrintRenderer';
+import { printJointReceiptBatches } from '../lib/jointReceiptPrint';
 
 /**
  * Best-effort check whether the device's GPS / Location Services is ON.
@@ -201,6 +202,7 @@ const buildBluetoothPrintOptions = (
     widthMM: 58 | 80,
     charsPerLine: number,
     macAddress?: string,
+    mmFeedPaper = 12,
 ) => ({
     macAddress: macAddress ?? '',
     payload,
@@ -209,7 +211,7 @@ const buildBluetoothPrintOptions = (
     printerDpi: 203,
     autoCut: false,
     openCashbox: false,
-    mmFeedPaper: 12,
+    mmFeedPaper,
     timeout: 30000,
 });
 
@@ -774,7 +776,19 @@ function useBluetoothPrinterController(): BluetoothPrinterContextValue {
                 );
             };
 
-            try {
+            if (Platform.OS === 'android' && payload.startsWith('[L]<uniform-slip>\n')) {
+                try {
+                    await printJointReceiptBatches(finalPayload, async (batch, isLast) => {
+                        await ThermalPrinter.printBluetooth(
+                            buildBluetoothPrintOptions(batch, widthMM, charsPerLine, mac!, isLast ? 12 : 0),
+                        );
+                    }, sleep);
+                } catch (batchError: any) {
+                    // Do not automatically resend a partial receipt: that can
+                    // duplicate entries. The user can reconnect and reprint.
+                    throw new Error(`Payment slip may be incomplete. Check the printer and reprint: ${batchError?.message || String(batchError)}`);
+                }
+            } else try {
                 await runPrintAttempt(mac);
             } catch (primaryError: any) {
                 const primaryRaw = primaryError?.message || String(primaryError);
@@ -837,7 +851,11 @@ function useBluetoothPrinterController(): BluetoothPrinterContextValue {
             lastPrintRef.current = { ...lastPrintRef.current, outcome: 'error', error: raw };
 
             let friendly = raw;
-            if (/socket|broken pipe|write|closed|unable to connect/i.test(raw)) {
+            if (/payment slip may be incomplete/i.test(raw)) {
+                // Keep the partial-print warning; a later batch can fail even
+                // though the first Bluetooth connection opened successfully.
+                friendly = raw;
+            } else if (/socket|broken pipe|write|closed|unable to connect/i.test(raw)) {
                 const bondedCount = lastBondedListRef.current.length;
                 const selectedPrinter = state.connectedDevice?.name
                     ?? lastBondedListRef.current[0]?.name

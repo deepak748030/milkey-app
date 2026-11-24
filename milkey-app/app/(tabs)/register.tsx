@@ -669,7 +669,9 @@ export default function RegisterScreen() {
                     ? buildJointCollectionPaymentSlipPayload(p, collections, printSettings)
                     : buildRegisterPaymentSlipPayload(p, printSettings, hasSnapshots ? collectionPaymentDisplay(p) : undefined);
                 const printed = await printText(payload);
-                if (!printed) showAlert('Print failed', 'The slip could not be prepared or printed. Check the Bluetooth printer and try again.');
+                if (!printed) showAlert('Print failed', collections.length > 0
+                    ? 'The payment slip may be incomplete. Check the printer, then reprint the complete slip.'
+                    : 'The slip could not be prepared or printed. Check the Bluetooth printer and try again.');
             } catch (e) {
                 console.error('Direct print error:', e);
                 showAlert('Print failed', 'Check the Bluetooth printer connection and try again.');
