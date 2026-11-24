@@ -1,5 +1,6 @@
 import { thermalNumber } from './thermalTable';
 import { collectionPaymentTable, collectionPaymentMilkEquation, CollectionPaymentRow } from './collectionPaymentTable';
+import { compactPrintRow, uniformPaymentSlip } from './compactPrint';
 /**
  * Shared thermal-printer payload builders for register & selling payment slips.
  *
@@ -72,8 +73,9 @@ export function buildJointCollectionPaymentSlipPayload(
 ): string {
     const t = getSlipLabels();
     let payload = '';
-    // Dairy header - normal native font, address, PH
-    payload += header(printSettings, printSettings?.dairyName || 'YOUR DAIRY NAME');
+    // On this receipt the farmer details follow the header divider without
+    // the generic extra blank line, as in the reference.
+    payload += header(printSettings, printSettings?.dairyName || 'YOUR DAIRY NAME').replace(/\n\n$/, '\n');
     // Farmer info - Code, Name, Date period, Address
     payload += fmtLeft(`${t.code} :  ${p.farmer?.code || '-'}`);
     payload += fmtLeft(`${t.name} :  ${p.farmer?.name || '-'}`);
@@ -81,7 +83,13 @@ export function buildJointCollectionPaymentSlipPayload(
     const de = formatDateShortYY(p.periodEnd || p.date);
     payload += fmtLeft(`${t.date} :  ${ds} - ${de}`);
     const addr = (printSettings?.address || '').trim();
-    if (addr) payload += fmtLeft(`Address :  ${addr}`);
+    if (addr) {
+        // Measure the full value against the bitmap cell rather than wrapping
+        // at the native printer's 32-character limit before it can be drawn.
+        const printableAddress = addr.replace(/[\[\]]/g, '').replace(/[\r\n]+/g, ' ');
+        payload += compactPrintRow(`Address : ${printableAddress}`, fmtLeft(`Address :  ${printableAddress}`), true,
+            { cells: ['Address :', printableAddress], widths: [90, 283], alignments: ['L', 'L'] });
+    }
     payload += fmtLine();
     // Collection Entries header
     payload += fmtCenter(`: ${t.milkEntries || 'Collection Entries'} :`, { bold: true });
@@ -98,11 +106,10 @@ export function buildJointCollectionPaymentSlipPayload(
     const displayQty = collections.length ? totalQty : (0);
     const displayAmt = collections.length ? totalAmt : (p.entriesAmount ?? p.totalMilkAmount ?? 0);
     const displayAvg = collections.length ? avgRate : 0;
-    // Keep the previously displayed two-decimal precision, omitting only
-    // unnecessary .00 for rate/amount as in the requested compact summary.
+    // The reference displays all three totals with two decimal places.
     const qtyText = `${displayQty.toFixed(2)} L`;
-    const rateText = displayAvg.toFixed(2).replace(/\.00$/, '');
-    const amountText = displayAmt.toFixed(2).replace(/\.00$/, '');
+    const rateText = displayAvg.toFixed(2);
+    const amountText = displayAmt.toFixed(2);
     if ([qtyText, rateText, amountText].every(value => value.length <= 10)) {
         payload += threeCol(qtyText, rateText, amountText);
     } else {
@@ -145,7 +152,7 @@ export function buildJointCollectionPaymentSlipPayload(
     payload += twoCol(`${t.closingBal} :`, paymentAmount(p.closingBalance || 0), { bold: true });
     // This slip has no extra blank row between closing balance and footer.
     payload += brandedFooter(printSettings?.extraInfo?.trim() || t.thankYou).slice(1);
-    return payload;
+    return uniformPaymentSlip(payload);
 }
 
 /** Thermal payload for a selling (member) payment slip. */

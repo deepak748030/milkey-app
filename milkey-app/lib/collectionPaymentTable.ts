@@ -14,9 +14,8 @@ export interface CollectionPaymentRow {
 }
 
 const LABELS = ['Date/S', 'Qty', 'FAT', 'SNF', 'Rate', 'Bonus', 'Amount'];
-const MIN = [7, 3, 3, 3, 4, 5, 6];
-const MAX = [7, 6, 6, 6, 8, 10, 12];
-const WIDTH = 42;
+// Usable dots at 58mm: 384 minus side margins and the six column gaps.
+const CELL_BUDGET = 358;
 
 function dateShift(value: string, shift?: string): string {
     if (!value) return '-';
@@ -40,22 +39,31 @@ export function collectionPaymentValues(row: CollectionPaymentRow): string[] {
         row.bonusAmount != null && Number(row.bonusAmount) !== 0 ? thermalNumber(row.bonusAmount) : '', receiptNumber(row.amount, 2)];
 }
 
-export function collectionPaymentWidths(rows: string[][]): number[] {
-    const widths = MIN.map((min, i) => Math.min(MAX[i], rows.reduce((w, row) => Math.max(w, Array.from(row[i] || '').length), min)));
-    while (widths.reduce((sum, width) => sum + width, 0) + 6 > WIDTH) {
-        let index = -1, penalty = Infinity;
-        for (let i = 0; i < widths.length; i++) {
-            if (widths[i] <= MIN[i]) continue;
-            const addedOverflows = rows.filter(row => Array.from(row[i] || '').length === widths[i]).length;
-            if (addedOverflows < penalty) { index = i; penalty = addedOverflows; }
-        }
-        if (index < 0) break;
-        widths[index]--;
+// Conservative widths in physical dots for 20-dot bold condensed text. The
+// renderer also checks actual Android text layout and falls back if it wraps.
+function estimatedWidth(text: string): number {
+    let width = 0;
+    for (const char of text) {
+        if (/[0-9]/.test(char)) width += 10;
+        else if (char === '.' || char === '/' || char === '-' || char === ':') width += 6;
+        else if (char === 'M' || char === 'W') width += 14;
+        else if (/[A-Z]/.test(char)) width += 12;
+        else width += 10;
     }
-    // Use spare horizontal room at the right so Amount lines up near the edge.
-    const spare = WIDTH - (widths.reduce((sum, width) => sum + width, 0) + 6);
-    widths[6] += Math.max(0, spare);
-    return widths;
+    return Math.ceil(width + 3);
+}
+
+/** Calculate shared proportional column widths. Unusually wide rows do not
+ * force all the other rows to shrink; those rows print as labelled details. */
+export function collectionPaymentWidths(rows: string[][]): number[] {
+    let widths = LABELS.map(estimatedWidth);
+    for (const row of rows) {
+        const candidate = widths.map((w, i) => Math.max(w, estimatedWidth(row[i] || '')));
+        if (candidate.reduce((sum, w) => sum + w, 0) <= CELL_BUDGET) widths = candidate;
+    }
+    const remaining = CELL_BUDGET - widths.reduce((sum, w) => sum + w, 0);
+    // Give spare width to each cell for font differences and alignment.
+    return widths.map((w, i) => w + Math.floor(remaining / widths.length) + (i < remaining % widths.length ? 1 : 0));
 }
 
 function fallback(values: string[]): string {
@@ -65,29 +73,29 @@ function fallback(values: string[]): string {
         + twoCol(`${LABELS[6]}:`, values[6]);
 }
 
-function formatRow(values: string[], widths: number[]): string {
-    return values.map((value, i) => i === 0 ? value.padEnd(widths[i]) : value.padStart(widths[i])).join(' ');
-}
-
-/** 7 fixed columns are rasterized for a 58mm printer; values that cannot fit
- * safely use complete labelled rows, never truncating financial data. */
+/** Seven aligned, heavier 20-dot cells instead of a tiny 13-dot bitmap.
+ * Any values that cannot fit safely print as complete labelled rows. */
 export function collectionPaymentTable(rows: CollectionPaymentRow[]): string {
     const values = rows.map(collectionPaymentValues);
     const widths = collectionPaymentWidths(values);
     const headerFallback = left('Date/S Qty FAT SNF Rate') + left('Bonus Amount');
-    let payload = compactPrintRow(formatRow(LABELS, widths), headerFallback);
+    const encodedRow = (cells: string[], fallbackPayload: string) =>
+        compactPrintRow(cells.join(' | '), fallbackPayload, true, { cells, widths });
+    let payload = encodedRow(LABELS, headerFallback);
     for (const row of values) {
-        const fits = row.every((value, i) => Array.from(value).length <= widths[i]);
-        payload += fits ? compactPrintRow(formatRow(row, widths), fallback(row)) : fallback(row);
+        const fits = row.every((value, i) => estimatedWidth(value) <= widths[i]);
+        payload += fits ? encodedRow(row, fallback(row)) : fallback(row);
     }
     return payload;
 }
 
-/** Keep longer English milk equations on the same line when they fit at the
- * compact table size; retain the existing safe two-line fallback otherwise. */
+/** Keep the complete equation on one line where possible, otherwise use
+ * multiple safe lines. The joint slip renderer applies its shared font size. */
 export function collectionPaymentMilkEquation(label: string, equation: string): string {
     const defaultRow = twoCol(label, equation);
-    if (/[^\x20-\x7E]/.test(label + equation) || label.length + equation.length + 1 > WIDTH) return defaultRow;
-    if (equation.length <= 16 && label.length + equation.length + 1 <= 32) return defaultRow;
-    return compactPrintRow(label + ' '.repeat(WIDTH - label.length - equation.length) + equation, defaultRow);
+    if (/[^\x20-\x7E]/.test(label + equation)) return defaultRow;
+    let value = equation;
+    if (label.length + value.length + 1 > 32) value = value.replace(/\s*([+=])\s*/g, '$1');
+    if (label.length + value.length + 1 > 32) return defaultRow;
+    return left(label + ' '.repeat(32 - label.length - value.length) + value);
 }
