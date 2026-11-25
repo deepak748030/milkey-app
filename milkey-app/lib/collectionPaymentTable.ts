@@ -47,12 +47,12 @@ export function collectionPaymentValues(row: CollectionPaymentRow): string[] {
 }
 
 /** Widths are measured in native printer character columns, not bitmap dots. */
-type CollectionTotals = { qty: string; rate: string; amount: string };
+type CollectionTotals = { qty: string; bonus: string; amount: string };
 
 export function collectionPaymentWidths(rows: string[][], totals?: CollectionTotals): number[] {
     const widths = LABELS.map((label, i) => Math.max(label.length, ...rows.map(row => (row[i] || '').length)));
     if (totals) {
-        widths[2] = Math.max(widths[2], totals.rate.length);
+        widths[3] = Math.max(widths[3], totals.bonus.length);
         widths[4] = Math.max(widths[4], totals.amount.length);
     }
     if (widths.reduce((sum, width) => sum + width, 0) + widths.length - 1 > COLUMN_WIDTH_58) {
@@ -72,20 +72,20 @@ export function collectionPaymentTable(rows: CollectionPaymentRow[], totals?: Co
     return [LABELS, ...values].map(cells => left(tableLine(cells, widths))).join('');
 }
 
-/** Place totals under Qty, Rate and Amt using the same native column edges. */
-export function collectionPaymentTotals(rows: CollectionPaymentRow[], qty: string, rate: string, amount: string): string {
-    const widths = collectionPaymentWidths(rows.map(collectionPaymentValues), { qty, rate, amount });
+/** Place totals under Qty, Bonus and Amt using the same native column edges. */
+export function collectionPaymentTotals(rows: CollectionPaymentRow[], qty: string, bonus: string, amount: string): string {
+    const widths = collectionPaymentWidths(rows.map(collectionPaymentValues), { qty, bonus, amount });
     const qtyEnd = widths[0] + 1 + widths[1];
-    const rateEnd = qtyEnd + 1 + widths[2];
+    const bonusEnd = qtyEnd + 1 + widths[2] + 1 + widths[3];
     const amountEnd = widths.reduce((sum, width) => sum + width, 0) + widths.length - 1;
-    const rateStart = rateEnd - rate.length;
+    const bonusStart = bonusEnd - bonus.length;
     const amountStart = amountEnd - amount.length;
-    if (qty.length > qtyEnd || rateStart < qtyEnd + 1 || amountStart < rateEnd + 1) {
+    if (qty.length > qtyEnd || bonusStart < qtyEnd + 1 || amountStart < bonusEnd + 1) {
         throw new Error(COLLECTION_TABLE_TOO_WIDE);
     }
     const line = ' '.repeat(qtyEnd - qty.length) + qty
-        + ' '.repeat(rateStart - qtyEnd) + rate
-        + ' '.repeat(amountStart - rateEnd) + amount;
+        + ' '.repeat(bonusStart - qtyEnd) + bonus
+        + ' '.repeat(amountStart - bonusEnd) + amount;
     return left(line);
 }
 

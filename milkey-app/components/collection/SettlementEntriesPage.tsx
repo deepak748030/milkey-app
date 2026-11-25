@@ -8,6 +8,7 @@ import { TextInput } from '@/components/ui/HapticTextInput';
 import { useTheme } from '@/hooks/useTheme';
 import { paymentsApi, type Payment } from '@/lib/milkeyApi';
 import { settlementCollectionEntries } from '@/lib/settlementCollectionEntries';
+import { CollectionEntriesTable } from './CollectionEntriesTable';
 
 const dateText = (value?: string) => {
     const date = value ? new Date(value) : null;
@@ -68,16 +69,23 @@ export default function SettlementEntriesPage({ paymentId }: { paymentId: string
                 <View style={s.searchRow}><Search size={14} color={colors.mutedForeground} /><TextInput style={s.searchInput} placeholder="Search qty/rate/shift" value={search} onChangeText={setSearch} placeholderTextColor={colors.mutedForeground} /></View>
                 <ScrollView contentContainerStyle={{ padding: 12, paddingBottom: Math.max(insets.bottom, 24), flexGrow: 1 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} />}>
                     {filtered.length === 0 ? <View style={s.center}><Text style={s.muted}>{data?.rows.length ? 'No matching entries.' : 'No linked entries available.'}</Text></View> :
-                        <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ flexGrow: 1 }}>
-                            <View style={s.table}>
-                                <View style={s.tableHeader}>{[['Date', 1], ['Shift', 0.6], ['Qty', 0.7], ['Fat', 0.7], ['SNF', 0.7], ['Rate', 0.7], ['Bonus', 0.7], ['Amt', 0.9]].map(([label, flex]) => <Text key={String(label)} style={[s.th, { flex: Number(flex) }]}>{label}</Text>)}</View>
-                                {filtered.map((row, index) => <View key={`${row.id}-${index}`} style={s.tr}>
-                                    <Text style={[s.td, { flex: 1 }]}>{dateText(row.date)}</Text><Text style={[s.td, { flex: 0.6, textTransform: 'capitalize' }]}>{row.shift || '-'}</Text>
-                                    <Text style={[s.td, { flex: 0.7 }]}>{num(row.quantity)}</Text><Text style={[s.td, { flex: 0.7 }]}>{num(row.fat, 1)}</Text><Text style={[s.td, { flex: 0.7 }]}>{num(row.snf, 1)}</Text>
-                                    <Text style={[s.td, { flex: 0.7 }]}>{money(row.rate)}</Text><Text style={[s.td, { flex: 0.7 }]}>{money(row.bonusAmount)}</Text><Text style={[s.td, { flex: 0.9, fontWeight: '700', color: colors.primary }]}>{money(row.amount)}</Text>
-                                </View>)}
-                            </View>
-                        </ScrollView>}
+                        <View>
+                            <Text style={s.scrollHint}>Swipe horizontally to see all columns</Text>
+                            <CollectionEntriesTable
+                                colors={colors}
+                                rows={filtered.map((row, index) => ({
+                                    id: `${row.id}-${index}`,
+                                    date: dateText(row.date),
+                                    shift: row.shift || '-',
+                                    qty: num(row.quantity),
+                                    fat: num(row.fat, 1),
+                                    snf: num(row.snf, 1),
+                                    rate: money(row.rate),
+                                    bonus: money(row.bonusAmount),
+                                    amount: money(row.amount),
+                                }))}
+                            />
+                        </View>}
                 </ScrollView>
             </>}
     </View>;
@@ -94,7 +102,5 @@ const styles = (colors: any) => StyleSheet.create({
     notice: { fontSize: 11, color: colors.mutedForeground, marginHorizontal: 12, marginTop: 8 },
     searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, margin: 12, backgroundColor: colors.card, borderWidth: 1.2, borderColor: '#9CA3AF', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8 },
     searchInput: { flex: 1, fontSize: 13, color: colors.foreground, padding: 0 }, center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24 }, muted: { fontSize: 13, color: colors.mutedForeground },
-    table: { flexGrow: 1, minWidth: 550, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 8, overflow: 'hidden' },
-    tableHeader: { flexDirection: 'row', backgroundColor: colors.primary, paddingVertical: 8, paddingHorizontal: 6 }, th: { fontSize: 11, fontWeight: '700', color: '#fff', textAlign: 'center' },
-    tr: { flexDirection: 'row', paddingVertical: 10, paddingHorizontal: 6, borderTopWidth: 1, borderTopColor: colors.border, alignItems: 'center' }, td: { fontSize: 11, color: colors.foreground, textAlign: 'center' },
+    scrollHint: { fontSize: 11, color: colors.mutedForeground, marginBottom: 6 },
 });
