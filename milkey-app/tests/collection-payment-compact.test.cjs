@@ -66,7 +66,7 @@ test('empty receipts omit the whole entries section and have one detail-to-payme
     const withEntry=buildJointCollectionPaymentSlipPayload(payment,[data[0]],settings);
     assert.match(withEntry,/Milk Entries/);
     assert.match(withEntry,/\[L\]Date\/S +Qty +Rate +Bonus +Amt/);
-    assert.match(withEntry,/3\.5 L +85\.0 +297\.5/);
+    assert.match(withEntry,/3\.5 L +0\.0 +297\.5/);
 });
 
 test('entry lookup failures do not print a falsely empty payment slip', async () => {
@@ -140,17 +140,58 @@ test('five native columns and totals retain values, alignment, and one-decimal t
     assert.deepEqual(table[0].trim().split(/\s+/),['Date/S','Qty','Rate','Bonus','Amt']);
     assert.deepEqual(table[4].trim().split(/\s+/),['29/11-M','9.4','50.0','47.1','518.6']);
     assert.ok(table.every(line=>line.length<=32));
-    const widths=collectionPaymentWidths(rows.map(collectionPaymentValues),{qty:'41.9 L',rate:'52.0',amount:'2179.6'});
+    const widths=collectionPaymentWidths(rows.map(collectionPaymentValues),{qty:'41.9 L',bonus:'83.1',amount:'2179.6'});
     const ends=[]; widths.reduce((n,w,i)=>{ends.push(n+w);return n+w+1;},0);
     table.slice(1).forEach((line,i)=>collectionPaymentValues(rows[i]).forEach((value,j)=>{
         if(value) assert.equal(line.slice(ends[j]-value.length,ends[j]),value);
     }));
     const totals=lines[header+6].slice(3);
-    for(const [i,value] of [[1,'41.9 L'],[2,'52.0'],[4,'2179.6']]) assert.equal(totals.slice(ends[i]-value.length,ends[i]),value);
+    for(const [i,value] of [[1,'41.9 L'],[3,'83.1'],[4,'2179.6']]) assert.equal(totals.slice(ends[i]-value.length,ends[i]),value);
     assert.match(out,/\[L\]Milk Amount : +2179\.6\+200=2379\.6\n/);
     assert.match(out,/Total Payable :\[R\]5627\.8/);
     assert.match(out,/Closing Bal :<\/b>\[R\]<b>627\.8/);
     assert.equal(JSON.stringify({p,rows}),original);
+});
+
+test('photo-style receipt prints the sum of entry bonuses under Bonus instead of average rate', () => {
+    const amounts = [500, 275, 410, 247.5, 225, 1380.5, 620, 504.9, 116.5, 1045];
+    const bonuses = [0, 25, 0, 22.5, 0, 125.5, 0, 45.9, 0, 95];
+    const quantities = [10, 5, 8.2, 4.5, 4.5, 25.1, 12.4, 9.18, 2.33, 19];
+    const rows = amounts.map((amount, i) => ({date:'2026-11-25T12:00:00', shift:'morning', quantity:quantities[i], rate:50, bonusAmount:bonuses[i], amount}));
+    const before = JSON.stringify(rows);
+    const out = buildJointCollectionPaymentSlipPayload(payment, rows, {});
+    const lines = out.split('\n');
+    const header = lines.findIndex(line => line.includes('Date/S'));
+    const widths = collectionPaymentWidths(rows.map(collectionPaymentValues), {qty:'100.2 L', bonus:'313.9', amount:'5324.4'});
+    const ends = []; widths.reduce((n, w) => { ends.push(n + w); return n + w + 1; }, 0);
+    const total = lines[header + rows.length + 2].slice(3);
+    for (const [column, value] of [[1, '100.2 L'], [3, '313.9'], [4, '5324.4']]) {
+        assert.equal(total.slice(ends[column] - value.length, ends[column]), value);
+    }
+    assert.doesNotMatch(total, /53\.1/);
+    assert.ok(total.length <= 32);
+    assert.equal(JSON.stringify(rows), before);
+});
+
+test('bonus total sums full precision, handles missing bonuses and widens the column when needed', () => {
+    const rows = [
+        {...data[0], bonusAmount:0.06}, {...data[1], bonusAmount:0.06},
+        {...data[2], bonusAmount:null}, {...data[3], bonusAmount:undefined},
+    ];
+    const out = buildJointCollectionPaymentSlipPayload(payment, rows, {});
+    const lines = out.split('\n');
+    const header = lines.findIndex(line => line.includes('Date/S'));
+    const totals = lines[header + rows.length + 2];
+    assert.match(totals, /0\.1/);
+    const many = Array.from({length:10}, () => ({...data[0], bonusAmount:999.9}));
+    const wide = buildJointCollectionPaymentSlipPayload(payment, many, {});
+    const widths = collectionPaymentWidths(many.map(collectionPaymentValues), {qty:'35.0 L', bonus:'9999.0', amount:'2975.0'});
+    const ends = []; widths.reduce((n, w) => { ends.push(n + w); return n + w + 1; }, 0);
+    const wideLines = wide.split('\n');
+    const wideHeader = wideLines.findIndex(line => line.includes('Date/S'));
+    const wideTotals = wideLines[wideHeader + many.length + 2].slice(3);
+    assert.equal(wideTotals.slice(ends[3] - 6, ends[3]), '9999.0');
+    assert.ok(wideTotals.length <= 32);
 });
 
 test('real preprocessing leaves English joint slip as native printer text', async () => {

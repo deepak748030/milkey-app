@@ -114,18 +114,18 @@ export function buildJointCollectionPaymentSlipPayload(
     payload += fmtCenter(`: ${t.milkEntries || 'Collection Entries'} :`, { bold: true });
     const totalQty = collections.reduce((s, c) => s + (c.quantity || 0), 0);
     const totalAmt = collections.reduce((s, c) => s + (c.amount || 0), 0);
-    const avgRate = totalQty > 0 ? totalAmt / totalQty : 0;
+    const totalBonus = collections.reduce((s, c) => s + (Number(c.bonusAmount) || 0), 0);
     // One displayed decimal in Part 2, without changing the source values or
-    // the quantity/amount/average calculations used for these totals.
+    // the quantity, bonus and amount used for these totals.
     // Suppress floating-point summation noise (e.g. 0.6 + 0.7) before
     // truncating the display; calculations themselves retain their values.
     const displayTotal = (value: number) => milkEntryDisplayNumber(Number(value.toPrecision(15)));
     const qtyText = `${displayTotal(totalQty)} L`;
-    const rateText = displayTotal(avgRate);
+    const bonusText = displayTotal(totalBonus);
     const amountText = displayTotal(totalAmt);
-    payload += collectionPaymentTable(collections, { qty: qtyText, rate: rateText, amount: amountText });
+    payload += collectionPaymentTable(collections, { qty: qtyText, bonus: bonusText, amount: amountText });
     payload += feed(1);
-    payload += collectionPaymentTotals(collections, qtyText, rateText, amountText);
+    payload += collectionPaymentTotals(collections, qtyText, bonusText, amountText);
     payload += fmtLine();
     // Payment Slip section
     payload += fmtCenter(`${t.paymentSlip} :`, { bold: true });

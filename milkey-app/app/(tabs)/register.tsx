@@ -22,7 +22,9 @@ import { SuccessModal } from '@/components/SuccessModal';
 import { ConfirmationModal } from '@/components/ConfirmationModal';
 import { Calendar } from '@/components/Calendar';
 import { PaymentRangeCalendar, BlockedPeriod } from '@/components/PaymentRangeCalendar';
-import { DateRangePicker } from '@/components/DateRangePicker';
+import { CollectionPaymentPeriodPicker } from '@/components/collection/CollectionPaymentPeriodPicker';
+import { defaultCollectionPaymentPeriod, loadCollectionPaymentPeriod, saveCollectionPaymentPeriod, validCollectionPaymentPeriod, type CollectionPaymentPeriod } from '@/lib/collectionPaymentPeriod';
+import { useAuth } from '@/hooks/useAuth';
 import { useLocalSearchParams, router } from 'expo-router';
 import { useSubscriptionCheck } from '@/hooks/useSubscriptionCheck';
 import { SubscriptionModal } from '@/components/SubscriptionModal';
@@ -61,6 +63,7 @@ const TAB_ORDER: TabType[] = ['Payments', 'Advances', 'Farmer'];
 
 export default function RegisterScreen() {
     const { colors, isDark } = useTheme();
+    const { user } = useAuth();
     const { t } = useTranslation();
     const insets = useSafeAreaInsets();
     const { tab } = useLocalSearchParams<{ tab?: string }>();
@@ -140,12 +143,12 @@ export default function RegisterScreen() {
     const [paymentCode, setPaymentCode] = useState('');
     const [paymentFarmer, setPaymentFarmer] = useState<FarmerPaymentSummary | null>(null);
     const [paymentLoading, setPaymentLoading] = useState(false);
-    const [dateStart, setDateStart] = useState(() => {
-        const d = new Date();
-        d.setDate(1);
-        return d.toISOString().split('T')[0];
-    });
-    const [dateEnd, setDateEnd] = useState(() => new Date().toISOString().split('T')[0]);
+    const [initialPeriod] = useState(defaultCollectionPaymentPeriod);
+    const [dateStart, setDateStart] = useState(initialPeriod.start);
+    const [dateEnd, setDateEnd] = useState(initialPeriod.end);
+    const [periodLoadedFor, setPeriodLoadedFor] = useState('');
+    const periodWriteQueue = useRef<Promise<void>>(Promise.resolve());
+    const periodReady = !!user?.id && periodLoadedFor === user.id;
     const [paidAmount, setPaidAmount] = useState('');
     const [milkAmount, setMilkAmount] = useState('');
     const [savingPayment, setSavingPayment] = useState(false);
@@ -153,13 +156,10 @@ export default function RegisterScreen() {
     // Server summary totals are UTC-day based, which leaked rows from the day after the
     // period end into the milk amount — these totals are the source of truth for display.
     const [periodMilk, setPeriodMilk] = useState<{ quantity: number; amount: number; count: number; bonus?: number } | null>(null);
-    // Guards the auto-refresh effect from re-fetching the same farmer+period twice
-    // (search already fetched it once).
-    const periodKeyRef = useRef('');
-    // Once the user picks a Calculation Period themselves, the auto rules
-    // (blocked-period auto-adjust + next-cycle suggestion) must never overwrite it.
-    // Reset only when a different farmer is searched.
-    const periodUserEditedRef = useRef(false);
+    // Totals must be refreshed for the exact farmer and selected period before saving.
+    const [periodTotalsKey, setPeriodTotalsKey] = useState('');
+    const [periodRefreshError, setPeriodRefreshError] = useState(false);
+    const [periodRefreshVersion, setPeriodRefreshVersion] = useState(0);
 
     // Advances state
     const [advCode, setAdvCode] = useState('');
@@ -201,8 +201,8 @@ export default function RegisterScreen() {
         return farmerPayments
             .filter(p => p.periodStart && p.periodEnd)
             .map(p => ({
-                startDate: new Date(p.periodStart!).toISOString().split('T')[0],
-                endDate: new Date(p.periodEnd!).toISOString().split('T')[0],
+                startDate: localDateKey(p.periodStart),
+                endDate: localDateKey(p.periodEnd),
             }));
     }, [paymentFarmer, payments]);
 
@@ -273,158 +273,40 @@ export default function RegisterScreen() {
         fetchData();
     }, []);
 
-    // Effect to auto-adjust dates when blockedPeriods change (farmer selected)
+    // One remembered period per signed-in dairy, shared by all farmer codes.
+    // Restore before enabling search so an old request cannot use a different range.
     useEffect(() => {
-        if (blockedPeriods.length === 0 || !paymentFarmer) return;
-        // User already chose a period for this farmer — leave it alone.
-        if (periodUserEditedRef.current) return;
+        let cancelled = false;
+        const userId = user?.id;
+        setPeriodLoadedFor('');
+        setPaymentFarmer(null);
+        setPeriodMilk(null);
+        setPeriodTotalsKey('');
+        if (!userId) return;
+        (async () => {
+            let period = defaultCollectionPaymentPeriod();
+            try { period = (await loadCollectionPaymentPeriod(userId)) || period; } catch { /* use the local default if storage is unavailable */ }
+            if (cancelled) return;
+            setDateStart(period.start);
+            setDateEnd(period.end);
+            setPeriodLoadedFor(userId);
+        })();
+        return () => { cancelled = true; };
+    }, [user?.id]);
 
-        // Check if current date range overlaps with any blocked period
-        const checkOverlap = (startStr: string, endStr: string): boolean => {
-            const start = new Date(startStr);
-            const end = new Date(endStr);
-            return blockedPeriods.some(period => {
-                const blockedStart = new Date(period.startDate);
-                const blockedEnd = new Date(period.endDate);
-                return start <= blockedEnd && end >= blockedStart;
-            });
-        };
-
-        if (checkOverlap(dateStart, dateEnd)) {
-            // Find the next available date range
-            const now = new Date();
-            const year = now.getFullYear();
-            const month = now.getMonth();
-            const lastDay = new Date(year, month + 1, 0).getDate();
-
-            // Try to find a valid start date after all blocked periods
-            let foundValidRange = false;
-
-            // Get all blocked dates as sorted array
-            const allBlockedDates: Date[] = [];
-            blockedPeriods.forEach(period => {
-                const start = new Date(period.startDate);
-                const end = new Date(period.endDate);
-                const current = new Date(start);
-                while (current <= end) {
-                    allBlockedDates.push(new Date(current));
-                    current.setDate(current.getDate() + 1);
-                }
-            });
-
-            // Find first available day
-            for (let day = 1; day <= lastDay; day++) {
-                const testDate = new Date(year, month, day);
-                const testDateStr = testDate.toISOString().split('T')[0];
-                const isBlocked = allBlockedDates.some(bd =>
-                    bd.getFullYear() === testDate.getFullYear() &&
-                    bd.getMonth() === testDate.getMonth() &&
-                    bd.getDate() === testDate.getDate()
-                );
-
-                if (!isBlocked) {
-                    // Found an available start date, now find available end date
-                    let endDay = day;
-                    for (let ed = day; ed <= lastDay; ed++) {
-                        const endTestDate = new Date(year, month, ed);
-                        const isEndBlocked = allBlockedDates.some(bd =>
-                            bd.getFullYear() === endTestDate.getFullYear() &&
-                            bd.getMonth() === endTestDate.getMonth() &&
-                            bd.getDate() === endTestDate.getDate()
-                        );
-                        if (isEndBlocked) break;
-                        endDay = ed;
-                    }
-
-                    const newStart = new Date(year, month, day);
-                    const newEnd = new Date(year, month, endDay);
-                    setDateStart(newStart.toISOString().split('T')[0]);
-                    setDateEnd(newEnd.toISOString().split('T')[0]);
-                    foundValidRange = true;
-                    break;
-                }
-            }
-
-            // If no valid range found this month, clear the dates
-            if (!foundValidRange) {
-                // Reset to empty or show warning
-                const nextMonth = new Date(year, month + 1, 1);
-                setDateStart(nextMonth.toISOString().split('T')[0]);
-                setDateEnd(nextMonth.toISOString().split('T')[0]);
-            }
+    const handlePeriodChange = (period: CollectionPaymentPeriod) => {
+        if (!periodReady || !user?.id || !validCollectionPaymentPeriod(period)) return;
+        if (period.start !== dateStart || period.end !== dateEnd) {
+            setPeriodTotalsKey('');
+            setPeriodMilk(null);
+            setDateStart(period.start);
+            setDateEnd(period.end);
         }
-    }, [blockedPeriods, paymentFarmer]);
-
-    // Auto-select default Calculation Period based on last payment for this farmer.
-    // Logic: next period starts the day after the last payment's periodEnd, with the
-    // same duration. If the tentative end exceeds the month's last day (28/30/31),
-    // clamp it to the month end so the last cycle of the month is auto-selected.
-    // If there is no previous payment, keep the existing default (start of month → today).
-    //
-    // Extracted into a callback so the Payment tab can compute the period BEFORE it
-    // fetches the farmer summary (search → correct period → correct collection amount).
-    const computeNextPeriodForFarmer = useCallback((farmerCode: string): { start: string; end: string } | null => {
-        const prior = payments
-            .filter(p => p.farmer?.code === farmerCode && p.periodStart && p.periodEnd)
-            .sort((a, b) => new Date(b.periodEnd!).getTime() - new Date(a.periodEnd!).getTime());
-
-        if (prior.length === 0) return null;
-
-        const last = prior[0];
-        const lastStart = new Date(last.periodStart!);
-        const lastEnd = new Date(last.periodEnd!);
-        const msPerDay = 24 * 60 * 60 * 1000;
-        const duration = Math.max(1, Math.round((lastEnd.getTime() - lastStart.getTime()) / msPerDay) + 1);
-
-        const newStart = new Date(lastEnd);
-        newStart.setDate(newStart.getDate() + 1);
-
-        const tentativeEnd = new Date(newStart);
-        tentativeEnd.setDate(tentativeEnd.getDate() + duration - 1);
-
-        // Clamp end to the last day of newStart's month so month-end cycles auto-fit.
-        const monthEnd = new Date(newStart.getFullYear(), newStart.getMonth() + 1, 0);
-        let finalEnd = tentativeEnd > monthEnd ? monthEnd : tentativeEnd;
-        // If today is 1st (month start) and newStart is in previous month, extend to monthEnd
-        // e.g. last 01/10-10/10 (gap 10), new 11/10-20/10, but if today 01/11 and last was 21/10-30/10 (28-31), final should be 21/10-31/10
-        const today = new Date();
-        if (today.getDate() === 1) {
-            const isPrevMonth = newStart.getMonth() !== today.getMonth() || newStart.getFullYear() !== today.getFullYear();
-            const lastDayNum = lastEnd.getDate();
-            if (isPrevMonth && [28, 29, 30, 31].includes(lastDayNum)) {
-                finalEnd = monthEnd;
-            } else if (isPrevMonth) {
-                // also if tentative period would leave <3 days to month end, fill to monthEnd
-                const daysToMonthEnd = Math.round((monthEnd.getTime() - tentativeEnd.getTime()) / msPerDay);
-                if (daysToMonthEnd >= 0 && daysToMonthEnd <= 3) {
-                    finalEnd = monthEnd;
-                }
-            }
-        }
-
-        // Skip if the computed range overlaps an existing settled period.
-        const overlaps = prior.some(p => {
-            const bs = new Date(p.periodStart!);
-            const be = new Date(p.periodEnd!);
-            return newStart <= be && finalEnd >= bs;
-        });
-        if (overlaps) return null;
-
-        return {
-            start: newStart.toISOString().split('T')[0],
-            end: finalEnd.toISOString().split('T')[0],
-        };
-    }, [payments]);
-
-    useEffect(() => {
-        if (!paymentFarmer) return;
-        // Manual pick wins over the auto "next cycle" range.
-        if (periodUserEditedRef.current) return;
-        const next = computeNextPeriodForFarmer(paymentFarmer.farmer.code);
-        if (!next) return;
-        setDateStart(next.start);
-        setDateEnd(next.end);
-    }, [paymentFarmer, computeNextPeriodForFarmer]);
+        const userId = user.id;
+        // Serialise writes so a slower earlier choice cannot replace the latest one.
+        periodWriteQueue.current = periodWriteQueue.current.catch(() => {}).then(() => saveCollectionPaymentPeriod(userId, period));
+        periodWriteQueue.current.catch(() => showAlert('Period not saved', 'The period is selected for now, but could not be remembered on this device.'));
+    };
 
     // Fetch advances with server-side pagination
     const fetchAdvances = async (page: number = 1, search: string = '', append: boolean = false) => {
@@ -733,112 +615,81 @@ export default function RegisterScreen() {
                     count: Number(res.response.count) || 0,
                     bonus: Number((res.response.totals as any).bonusAmount) || 0,
                 };
-                setPeriodMilk(totals);
                 return totals;
             }
         } catch {
-            // offline-safe: fall back to the summary numbers
+            // A failed exact-period query must not be used to save a settlement.
         }
-        setPeriodMilk(null);
         return null;
     }, []);
 
-    // Whenever the Calculation Period changes (auto-picked or user-picked in the
-    // calendar) refresh the milk amount/quantity so they always belong to that period.
-    // Typed Milk/Paid inputs are intentionally left untouched.
+    // Refresh using the selected range, never the last payment's dates. Ignore
+    // late responses and prevent saving until the current range is ready.
     useEffect(() => {
-        if (!paymentFarmer || !dateStart || !dateEnd) return;
+        if (!paymentFarmer || !periodReady || !validCollectionPaymentPeriod({ start: dateStart, end: dateEnd })) return;
         const code = paymentFarmer.farmer.code;
         const key = `${code}|${dateStart}|${dateEnd}`;
-        if (periodKeyRef.current === key) return;
-        periodKeyRef.current = key;
         let cancelled = false;
+        setPeriodTotalsKey('');
+        setPeriodRefreshError(false);
+        setPeriodMilk(null);
         (async () => {
-            const totals = await fetchPeriodMilk(code, dateStart, dateEnd);
-            if (cancelled) return;
             try {
-                const res = await paymentsApi.getFarmerSummary(code, dateStart, dateEnd, TZ_OFFSET_MINUTES);
-                if (!cancelled && res.success && res.response) {
-                    const milk = res.response.milk;
-                    setPaymentFarmer(prev => (prev && prev.farmer.code === code)
-                        ? {
-                            ...prev,
-                            milk: {
-                                ...milk,
-                                totalAmount: totals ? totals.amount : milk.totalAmount,
-                                totalQuantity: totals ? totals.quantity : milk.totalQuantity,
-                                collections: totals ? totals.count : milk.collections,
-                            },
-                        }
-                        : prev);
-                }
-            } catch { /* offline-safe */ }
+                const [totals, res] = await Promise.all([
+                    fetchPeriodMilk(code, dateStart, dateEnd),
+                    paymentsApi.getFarmerSummary(code, dateStart, dateEnd, TZ_OFFSET_MINUTES),
+                ]);
+                if (cancelled) return;
+                if (!totals || !res.success || !res.response) throw new Error('Failed to refresh period');
+                const milk = res.response.milk;
+                setPeriodMilk(totals);
+                setPaymentFarmer(prev => (prev && prev.farmer.code === code) ? {
+                    ...prev,
+                    milk: {
+                        ...milk,
+                        totalAmount: totals.amount,
+                        totalQuantity: totals.quantity,
+                        collections: totals.count,
+                    },
+                } : prev);
+                setPeriodTotalsKey(key);
+            } catch {
+                if (!cancelled) setPeriodRefreshError(true);
+            }
         })();
         return () => { cancelled = true; };
-    }, [paymentFarmer?.farmer.code, dateStart, dateEnd, fetchPeriodMilk]);
+    }, [paymentFarmer?.farmer.code, dateStart, dateEnd, periodReady, periodRefreshVersion, fetchPeriodMilk]);
 
-    // Payment tab: fetch farmer summary
+    // Payment tab: fetch farmer summary with the same remembered period for every code.
     const handleFetchFarmerSummary = async () => {
+        if (!periodReady) {
+            showAlert('Please wait', 'Loading the saved calculation period.');
+            return;
+        }
         if (!paymentCode.trim()) {
             showAlert('Error', 'Please enter farmer code');
             return;
         }
         const code = paymentCode.trim();
         setPaymentLoading(true);
+        setPeriodTotalsKey('');
         setPeriodMilk(null);
-        // Fresh search = fresh farmer: allow the auto period rules again.
-        periodUserEditedRef.current = false;
+        setPaymentFarmer(null);
         try {
-            // 1) Resolve farmer + pending advances/current balance first.
-            const first = await paymentsApi.getFarmerSummary(code, dateStart, dateEnd, TZ_OFFSET_MINUTES);
-            if (!first.success || !first.response) {
-                showAlert('Error', first.message || 'Farmer not found');
+            const response = await paymentsApi.getFarmerSummary(code, dateStart, dateEnd, TZ_OFFSET_MINUTES);
+            if (!response.success || !response.response) {
+                showAlert('Error', response.message || 'Farmer not found');
                 setPaymentFarmer(null);
                 setFarmerPayments([]);
                 return;
             }
-
-            // 2) Work out the Calculation Period for this farmer BEFORE showing amounts,
-            //    otherwise the summary kept the previous (wider) range → extra data.
-            const suggested = computeNextPeriodForFarmer(code);
-            let start = dateStart;
-            let end = dateEnd;
-            if (suggested && (suggested.start !== dateStart || suggested.end !== dateEnd)) {
-                start = suggested.start;
-                end = suggested.end;
-                setDateStart(start);
-                setDateEnd(end);
-            }
-
-            // 3) Re-fetch the summary for the FINAL period so milk/period fields match it.
-            let summary = first.response;
-            if (start !== dateStart || end !== dateEnd) {
-                const second = await paymentsApi.getFarmerSummary(code, start, end, TZ_OFFSET_MINUTES);
-                if (second.success && second.response) summary = second.response;
-            }
+            const summary = response.response;
             setPaymentFarmer(summary);
-            // Milk Amount equation: purchase amount is totalAmount, input is extra (start 0)
             setMilkAmount('');
             setPaidAmount('');
-
-            // 4) Overwrite totals with the exact period-only collection values.
-            const totals = await fetchPeriodMilk(code, start, end);
-            if (totals) {
-                setPaymentFarmer(prev => prev ? {
-                    ...prev,
-                    milk: {
-                        ...prev.milk,
-                        totalAmount: totals.amount,
-                        totalQuantity: totals.quantity,
-                        collections: totals.count,
-                    },
-                } : prev);
-            }
-            periodKeyRef.current = `${code}|${start}|${end}`;
-
-            // Fetch farmer-specific payment history
+            setPeriodRefreshVersion(version => version + 1);
             await fetchFarmerPayments(summary.farmer.id);
-        } catch (error) {
+        } catch {
             showAlert('Error', 'Failed to fetch farmer');
         } finally {
             setPaymentLoading(false);
@@ -881,6 +732,15 @@ export default function RegisterScreen() {
     const handleSaveSettlement = async () => {
         if (!paymentFarmer) {
             showAlert('Error', 'Please select a farmer first');
+            return;
+        }
+
+        if (!periodReady || !validCollectionPaymentPeriod({ start: dateStart, end: dateEnd })) {
+            showAlert('Invalid period', 'Choose a valid start and end date.');
+            return;
+        }
+        if (periodTotalsKey !== `${paymentFarmer.farmer.code}|${dateStart}|${dateEnd}`) {
+            showAlert('Please wait', 'Refresh the selected period before saving.');
             return;
         }
 
@@ -936,7 +796,7 @@ export default function RegisterScreen() {
                 setPaidAmount('');
                 setMilkAmount('');
                 setPeriodMilk(null);
-                periodKeyRef.current = '';
+                setPeriodTotalsKey('');
                 fetchData(); // Refresh data including advances
             } else {
                 showAlert('Error', res.message || 'Failed to save settlement');
@@ -955,7 +815,7 @@ export default function RegisterScreen() {
         setPaidAmount('');
         setMilkAmount('');
         setPeriodMilk(null);
-        periodKeyRef.current = '';
+        setPeriodTotalsKey('');
         setFarmerPayments([]); // Clear farmer-specific payments
     };
 
@@ -1489,15 +1349,16 @@ export default function RegisterScreen() {
     };
 
     // Calculate milk amount equation: purchase amount (hardcoded) + input = total
-    // Amounts below are strictly for the selected Calculation Period (periodMilk wins).
-    const purchaseAmount = paymentFarmer ? (periodMilk ? periodMilk.amount : paymentFarmer.milk.totalAmount) : 0;
+    // Amounts are only shown once the selected farmer and period have been refreshed.
+    const periodTotalsCurrent = !!paymentFarmer && periodTotalsKey === `${paymentFarmer.farmer.code}|${dateStart}|${dateEnd}`;
+    const purchaseAmount = paymentFarmer && periodTotalsCurrent ? (periodMilk ? periodMilk.amount : paymentFarmer.milk.totalAmount) : 0;
     // Bonus already included inside purchaseAmount (Rate Setting > Bonus ON entries)
-    const periodBonus = paymentFarmer
+    const periodBonus = paymentFarmer && periodTotalsCurrent
         ? (periodMilk && typeof periodMilk.bonus === 'number'
             ? periodMilk.bonus
             : ((paymentFarmer.milk as any)?.totalBonus || 0))
         : 0;
-    const periodQuantity = paymentFarmer ? (periodMilk ? periodMilk.quantity : paymentFarmer.milk.totalQuantity) : 0;
+    const periodQuantity = paymentFarmer && periodTotalsCurrent ? (periodMilk ? periodMilk.quantity : paymentFarmer.milk.totalQuantity) : 0;
     const milkExtra = parseFloat(milkAmount) || 0;
     const currentMilkAmount = purchaseAmount + milkExtra;
     const advanceAmount = paymentFarmer ? paymentFarmer.advances.totalPending : 0;
@@ -1543,7 +1404,7 @@ export default function RegisterScreen() {
                         Keyboard.dismiss();
                         handleFetchFarmerSummary();
                     }}
-                    disabled={paymentLoading}
+                    disabled={paymentLoading || !periodReady}
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 >
                     {paymentLoading ? (
@@ -1575,19 +1436,23 @@ export default function RegisterScreen() {
 
                     {/* Calculation Period - Calendar opens as Modal */}
                     <Text style={styles.sectionLabel}>Calculation Period</Text>
-                    <DateRangePicker
-                        startDate={dateStart}
-                        endDate={dateEnd}
-                        onStartDateChange={(date) => {
-                            periodUserEditedRef.current = true;
-                            setDateStart(date);
-                        }}
-                        onEndDateChange={(date) => {
-                            periodUserEditedRef.current = true;
-                            setDateEnd(date);
-                        }}
+                    <CollectionPaymentPeriodPicker
+                        period={{ start: dateStart, end: dateEnd }}
+                        onChange={handlePeriodChange}
                         blockedPeriods={blockedPeriods}
                     />
+                    {getOverlappingPeriodsForRange(dateStart, dateEnd).length > 0 && (
+                        <Text style={{ fontSize: 12, color: colors.destructive, marginBottom: 6 }}>
+                            This period overlaps an existing payment for this farmer. Select another period before saving.
+                        </Text>
+                    )}
+                    {periodTotalsKey !== `${paymentFarmer.farmer.code}|${dateStart}|${dateEnd}` && (
+                        <Pressable disabled={!periodRefreshError} onPress={() => setPeriodRefreshVersion(version => version + 1)}>
+                            <Text style={{ fontSize: 12, color: periodRefreshError ? colors.destructive : colors.mutedForeground, marginBottom: 6 }}>
+                                {periodRefreshError ? 'Could not refresh this period. Tap to retry.' : 'Loading selected period...'}
+                            </Text>
+                        </Pressable>
+                    )}
 
                     {/* Summary card - Milk Amount: purchase + input = total */}
                     <View style={styles.summaryCard}>
@@ -1699,7 +1564,7 @@ export default function RegisterScreen() {
 
                     {/* Save & Clear buttons */}
                     <View style={styles.buttonRow}>
-                        <Pressable style={styles.saveSettlementBtn} onPress={handleSaveSettlement} disabled={savingPayment}>
+                        <Pressable style={styles.saveSettlementBtn} onPress={handleSaveSettlement} disabled={savingPayment || periodTotalsKey !== `${paymentFarmer.farmer.code}|${dateStart}|${dateEnd}`}>
                             {savingPayment ? (
                                 <ActivityIndicator size="small" color="#fff" />
                             ) : (
