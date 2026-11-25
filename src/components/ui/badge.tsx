@@ -9,5 +9,5 @@ export function Badge({ className, variant="default", ...props }: React.HTMLAttr
     warning: "bg-amber-500/10 text-amber-600 border border-amber-500/20",
     destructive: "bg-destructive/10 text-destructive border border-destructive/20",
   }
-  return <div className={cn("inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium", styles[variant], className)} {...props} />
+  return <div className={cn("inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium", styles[variant], className)} {...props} />
 }

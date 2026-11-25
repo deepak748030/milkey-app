@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Eye, EyeOff, AlertCircle, Loader2, Milk, ArrowRight } from 'lucide-react'
+import { Eye, EyeOff, AlertCircle, Loader2, ArrowRight } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { setupAdmin } from '../lib/api'
+import milkeyLogo from '../assets/milkey-logo.png'
 
 export function LoginPage() {
     const [email, setEmail] = useState('')
@@ -52,61 +53,27 @@ export function LoginPage() {
     }
 
     return (
-        <div className="min-h-screen flex bg-background">
-            {/* Left Side - Image & Branding */}
-            <div className="hidden lg:flex lg:w-1/2 xl:w-[55%] relative overflow-hidden">
-                {/* Background Image */}
-                <div
-                    className="absolute inset-0 bg-cover bg-center"
-                    style={{
-                        backgroundImage: `url('https://images.unsplash.com/photo-1550583724-b2692b85b150?q=80&w=2070&auto=format&fit=crop')`,
-                    }}
-                />
-                {/* Overlay */}
-                <div className="absolute inset-0 bg-gradient-to-br from-primary/90 via-primary/70 to-black/80" />
-
-                {/* Content */}
-                <div className="relative z-10 flex flex-col justify-between p-12 text-white w-full">
-                    {/* Logo */}
-                    <div className="flex items-center gap-3">
-                        <div className="p-3 bg-white/20 backdrop-blur-sm rounded-xl">
-                            <Milk className="w-8 h-8 text-white" />
-                        </div>
-                        <div>
-                            <h1 className="text-3xl font-bold tracking-tight">Milkey</h1>
-                            <p className="text-sm text-white/80">Dairy Management System</p>
-                        </div>
-                    </div>
-
-                    {/* Main Text */}
-                    <div className="max-w-md">
-                        <h2 className="text-4xl xl:text-5xl font-bold leading-tight mb-6">
-                            Manage Your Dairy Business Like Never Before
-                        </h2>
-                        <p className="text-lg text-white/80 leading-relaxed">
-                            A powerful admin dashboard to manage farmers, milk collections, payments, and grow your dairy business efficiently.
-                        </p>
-
-                        {/* Features */}
-                        <div className="mt-8 space-y-4">
-                            {[
-                                'Real-time milk collection tracking',
-                                'Complete farmer & payment management',
-                                'Detailed analytics & insights',
-                            ].map((feature, index) => (
-                                <div key={index} className="flex items-center gap-3">
-                                    <div className="w-2 h-2 rounded-full bg-primary-foreground" />
-                                    <span className="text-white/90">{feature}</span>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-
-                    {/* Footer */}
-                    <div className="text-sm text-white/60">
-                        © 2025 Milkey. All rights reserved.
+        <div className="admin-ui min-h-screen flex bg-background">
+            {/* Admin workspace introduction */}
+            <div className="hidden lg:flex lg:w-1/2 xl:w-[52%] flex-col justify-between border-r border-border bg-muted/50 p-12 xl:p-16">
+                <div className="flex items-center gap-3">
+                    <img src={milkeyLogo} alt="Milkey" className="h-11 w-11 rounded-lg object-cover" />
+                    <div>
+                        <h1 className="text-xl font-semibold tracking-tight text-foreground">Milkey</h1>
+                        <p className="text-sm text-muted-foreground">Dairy management</p>
                     </div>
                 </div>
+                <div className="max-w-md">
+                    <p className="mb-4 text-sm font-medium text-primary">Admin workspace</p>
+                    <h2 className="text-4xl font-semibold leading-tight tracking-tight text-foreground xl:text-5xl">Your dairy operations, in one place</h2>
+                    <p className="mt-5 text-base leading-relaxed text-muted-foreground">Manage farmers, milk collections, payments and reports from the Milkey admin dashboard.</p>
+                    <div className="mt-8 space-y-3 border-t border-border pt-6 text-sm text-muted-foreground">
+                        {['Milk collection tracking', 'Farmer and payment management', 'Analytics and reports'].map(feature => (
+                            <div key={feature} className="flex items-center gap-3"><span className="h-1.5 w-1.5 rounded-full bg-primary" />{feature}</div>
+                        ))}
+                    </div>
+                </div>
+                <div className="text-xs text-muted-foreground">Milkey · Admin panel</div>
             </div>
 
             {/* Right Side - Login Form */}
@@ -114,16 +81,14 @@ export function LoginPage() {
                 <div className="w-full max-w-md animate-fade-in">
                     {/* Mobile Logo */}
                     <div className="lg:hidden text-center mb-8">
-                        <div className="inline-flex items-center justify-center p-4 bg-primary rounded-xl mb-4">
-                            <Milk className="w-10 h-10 text-primary-foreground" />
-                        </div>
-                        <h1 className="text-2xl font-bold text-foreground">Milkey</h1>
+                        <img src={milkeyLogo} alt="Milkey" className="mx-auto mb-4 h-14 w-14 rounded-xl object-cover" />
+                        <h1 className="text-2xl font-semibold text-foreground">Milkey</h1>
                         <p className="text-muted-foreground">Dairy Management System</p>
                     </div>
 
                     {/* Welcome Text */}
                     <div className="mb-8">
-                        <h2 className="text-2xl lg:text-3xl font-bold text-foreground">Welcome back!</h2>
+                        <h2 className="text-2xl lg:text-3xl font-semibold tracking-tight text-foreground">Admin sign in</h2>
                         <p className="text-muted-foreground mt-2">Sign in to your admin dashboard</p>
                     </div>
 
@@ -155,7 +120,7 @@ export function LoginPage() {
                                 value={email}
                                 onChange={(e) => setEmail(e.target.value)}
                                 placeholder="admin@milkey.com"
-                                className="w-full px-4 py-3.5 bg-muted/50 border border-input rounded-lg text-base focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all placeholder:text-muted-foreground/60"
+                                className="w-full px-4 py-3.5 bg-muted/50 border border-input rounded-lg text-base focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-colors placeholder:text-muted-foreground/60"
                                 required
                             />
                         </div>
@@ -172,12 +137,13 @@ export function LoginPage() {
                                     value={password}
                                     onChange={(e) => setPassword(e.target.value)}
                                     placeholder="Enter your password"
-                                    className="w-full px-4 py-3.5 bg-muted/50 border border-input rounded-lg text-base focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all pr-12 placeholder:text-muted-foreground/60"
+                                    className="w-full px-4 py-3.5 bg-muted/50 border border-input rounded-lg text-base focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-colors pr-12 placeholder:text-muted-foreground/60"
                                     required
                                 />
                                 <button
                                     type="button"
                                     onClick={() => setShowPassword(!showPassword)}
+                                    aria-label={showPassword ? 'Hide password' : 'Show password'}
                                     className="absolute right-4 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
                                 >
                                     {showPassword ? (
@@ -193,7 +159,7 @@ export function LoginPage() {
                         <button
                             type="submit"
                             disabled={isLoading}
-                            className="w-full py-4 bg-primary text-primary-foreground rounded-lg font-semibold hover:bg-primary/90 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:ring-offset-background disabled:opacity-50 transition-all flex items-center justify-center gap-2 text-base"
+                            className="w-full py-4 bg-primary text-primary-foreground rounded-lg font-semibold hover:bg-primary/90 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:ring-offset-background disabled:opacity-50 transition-colors flex items-center justify-center gap-2 text-base"
                         >
                             {isLoading ? (
                                 <>
@@ -217,7 +183,7 @@ export function LoginPage() {
                         <button
                             onClick={handleSetup}
                             disabled={isLoading}
-                            className="w-full py-3.5 bg-muted text-foreground rounded-lg font-medium hover:bg-muted/80 disabled:opacity-50 transition-all border border-border"
+                            className="w-full py-3.5 bg-muted text-foreground rounded-lg font-medium hover:bg-muted/80 disabled:opacity-50 transition-colors border border-border"
                         >
                             Setup Default Admin
                         </button>

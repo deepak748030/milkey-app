@@ -3,9 +3,9 @@ import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Loader2, Image 
 
 export function AdminTableShell({ title, subtitle, action, filters, children }: { title: string; subtitle?: string; action?: React.ReactNode; filters?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="space-y-4 animate-fade-in">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3"><div><h1 className="text-xl font-bold">{title}</h1>{subtitle && <p className="text-sm text-muted-foreground">{subtitle}</p>}</div>{action}</div>
-      {filters && <div className="bg-card border rounded-lg p-3">{filters}</div>}
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3"><div><h1 className="text-xl sm:text-2xl font-semibold tracking-tight">{title}</h1>{subtitle && <p className="text-sm text-muted-foreground mt-1">{subtitle}</p>}</div>{action}</div>
+      {filters && <div className="bg-card border rounded-xl p-4">{filters}</div>}
       {children}
     </div>
   )
@@ -19,16 +19,16 @@ export function AdminPagination({ pagination, page, setPage }: { pagination: any
   else if (page >= tp - 2) pages.push(1, '...', tp - 3, tp - 2, tp - 1, tp)
   else pages.push(1, '...', page - 1, page, page + 1, '...', tp)
   return (
-    <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-xl border bg-card px-3 py-2 shadow-sm">
+    <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3">
       <p className="text-xs font-medium text-muted-foreground">Showing {(page - 1) * pagination.limit + 1} to {Math.min(page * pagination.limit, pagination.total)} of {pagination.total}</p>
       <div className="flex items-center gap-1">
         <button onClick={() => setPage(1)} disabled={page === 1} className="h-8 w-8 inline-flex items-center justify-center rounded-lg border bg-card hover:bg-muted disabled:opacity-40 transition-colors" aria-label="First"><ChevronsLeft className="w-3.5 h-3.5" /></button>
         <button onClick={() => setPage(Math.max(1, page - 1))} disabled={page === 1} className="h-8 w-8 inline-flex items-center justify-center rounded-lg border bg-card hover:bg-muted disabled:opacity-40 transition-colors"><ChevronLeft className="w-4 h-4" /></button>
         {pages.map((n, i) =>
           typeof n === 'number' ? (
-            <button key={i} onClick={() => setPage(n)} className={cn('min-w-8 h-8 px-2.5 rounded-lg text-xs font-bold border transition-all', page === n ? 'bg-primary text-primary-foreground border-primary shadow-sm' : 'bg-card hover:bg-muted border-transparent hover:border-border')}>{n}</button>
+            <button key={i} onClick={() => setPage(n)} className={cn('min-w-8 h-8 px-2.5 rounded-lg text-xs font-medium border transition-colors', page === n ? 'bg-foreground text-background border-foreground' : 'bg-card hover:bg-muted border-transparent hover:border-border')}>{n}</button>
           ) : (
-            <span key={i} className="px-1 text-xs font-bold text-muted-foreground">…</span>
+            <span key={i} className="px-1 text-xs font-medium text-muted-foreground">…</span>
           )
         )}
         <button onClick={() => setPage(Math.min(pagination.pages, page + 1))} disabled={page === pagination.pages} className="h-8 w-8 inline-flex items-center justify-center rounded-lg border bg-card hover:bg-muted disabled:opacity-40 transition-colors"><ChevronRight className="w-4 h-4" /></button>

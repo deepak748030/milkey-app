@@ -69,16 +69,16 @@ function NavItem({ to, icon: Icon, label, collapsed, active, onClick }: any) {
       to={to}
       onClick={onClick}
       className={cn(
-        "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 group relative",
+        "flex min-h-9 items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors group relative",
         collapsed ? "justify-center px-2" : "",
         active
-          ? "bg-primary text-primary-foreground shadow-sm shadow-primary/20"
+          ? "bg-secondary text-secondary-foreground"
           : "text-sidebar-foreground hover:bg-sidebar-hover hover:text-foreground"
       )}
       title={collapsed ? label : undefined}
     >
-      <Icon className={cn("w-[18px] h-[18px] shrink-0", active ? "text-primary-foreground" : "text-sidebar-muted group-hover:text-foreground")} />
-      {!collapsed && <span className="truncate flex-1 text-[13.5px]">{label}</span>}
+      <Icon className={cn("w-[18px] h-[18px] shrink-0", active ? "text-secondary-foreground" : "text-sidebar-muted group-hover:text-foreground")} />
+      {!collapsed && <span className="truncate flex-1 text-sm">{label}</span>}
     </NavLink>
   )
 }
@@ -102,12 +102,13 @@ function CollapsibleSection({ label, icon: Icon, items, collapsed, pathname, onN
     <div className="space-y-1">
       <button
         onClick={()=>setOpen(!open)}
+        aria-expanded={open}
         className={cn("w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors",
           isActive ? "text-foreground" : "text-sidebar-muted hover:text-foreground hover:bg-sidebar-hover"
         )}
       >
         <Icon className={cn("w-[18px] h-[18px] shrink-0", isActive && "text-primary")} />
-        <span className="flex-1 text-left text-[13.5px]">{label}</span>
+        <span className="flex-1 text-left text-sm">{label}</span>
         <ChevronDown className={cn("w-4 h-4 text-sidebar-muted transition-transform", open ? "rotate-0" : "-rotate-90")} />
       </button>
       {open && (
@@ -115,7 +116,7 @@ function CollapsibleSection({ label, icon: Icon, items, collapsed, pathname, onN
           {items.map((it:any)=>(
             <NavLink key={it.to} to={it.to} onClick={onNavigate}
               className={cn("flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] transition-colors",
-                pathname===it.to ? "bg-primary text-primary-foreground font-medium shadow-sm" : "text-sidebar-foreground hover:bg-sidebar-hover hover:text-foreground"
+                pathname===it.to ? "bg-secondary text-secondary-foreground font-medium" : "text-sidebar-foreground hover:bg-sidebar-hover hover:text-foreground"
               )}
             >
               <it.icon className="w-4 h-4 shrink-0" />
@@ -152,14 +153,14 @@ export function DashboardLayout() {
   })()
 
   return (
-    <div className="min-h-screen flex bg-background">
+    <div className="admin-ui min-h-screen flex bg-background">
       {/* Mobile overlay */}
       {mobileOpen && <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-40 lg:hidden" onClick={closeMobile} />}
 
       {/* Sidebar */}
       <aside className={cn(
-        "fixed inset-y-0 left-0 z-50 flex flex-col bg-sidebar border-r border-sidebar-border transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] lg:sticky lg:top-0 lg:h-screen lg:shrink-0",
-        collapsed ? "w-[72px]" : "w-[280px]",
+        "fixed inset-y-0 left-0 z-50 flex flex-col bg-sidebar border-r border-sidebar-border transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:shrink-0",
+        collapsed ? "w-[72px]" : "w-[264px]",
         mobileOpen ? "translate-x-0 shadow-large" : "-translate-x-full lg:translate-x-0"
       )}>
         {/* Logo — same as app (milkey-logo.png) */}
@@ -169,14 +170,14 @@ export function DashboardLayout() {
               <div className="flex items-center gap-3 min-w-0">
                 <img src={milkeyLogo} alt="Milkey" className="w-9 h-9 rounded-xl object-cover shrink-0 shadow-sm ring-1 ring-border" />
                 <div className="min-w-0">
-                  <h1 className="text-[15px] font-bold leading-none tracking-tight">Milkey</h1>
+                  <h1 className="text-base font-semibold leading-none tracking-tight">Milkey</h1>
                   <p className="text-xs text-sidebar-muted font-medium">Admin Panel</p>
                 </div>
               </div>
-              <button onClick={()=>setCollapsed(true)} className="hidden lg:flex w-8 h-8 items-center justify-center rounded-lg hover:bg-sidebar-hover text-sidebar-muted hover:text-foreground transition-colors">
+              <button onClick={()=>setCollapsed(true)} aria-label="Collapse sidebar" className="hidden lg:flex w-8 h-8 items-center justify-center rounded-lg hover:bg-sidebar-hover text-sidebar-muted hover:text-foreground transition-colors">
                 <ChevronLeft className="w-4 h-4" />
               </button>
-              <button onClick={closeMobile} className="lg:hidden w-8 h-8 flex items-center justify-center rounded-lg hover:bg-sidebar-hover"><X className="w-5 h-5" /></button>
+              <button onClick={closeMobile} aria-label="Close menu" className="lg:hidden w-8 h-8 flex items-center justify-center rounded-lg hover:bg-sidebar-hover"><X className="w-5 h-5" /></button>
             </>
           ) : (
             <img src={milkeyLogo} alt="Milkey" className="w-9 h-9 rounded-xl object-cover shadow-sm ring-1 ring-border" />
@@ -184,21 +185,18 @@ export function DashboardLayout() {
         </div>
 
         {/* Scrollable nav */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden no-scrollbar py-3 px-2.5 space-y-5">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden no-scrollbar px-3 py-4 space-y-6">
           {/* Quick action when expanded */}
           {!collapsed && (
-            <div className="mx-1 p-3 rounded-lg bg-gradient-to-br from-primary to-emerald-600 text-white relative overflow-hidden">
-              <div className="absolute -right-6 -top-6 w-20 h-20 bg-white/10 rounded-full blur-xl" />
-              <div className="relative">
-                <p className="text-xs font-medium text-white/80 uppercase tracking-wide">Quick Start</p>
-                <p className="text-sm font-semibold mt-1 leading-tight">Manage your dairy<br/>operations efficiently</p>
-              </div>
+            <div className="mx-1 rounded-lg border border-sidebar-border bg-sidebar-hover p-3">
+              <p className="text-xs font-medium text-sidebar-muted">Quick start</p>
+              <p className="mt-1 text-sm font-medium leading-snug text-sidebar-foreground">Manage your dairy<br/>operations efficiently</p>
             </div>
           )}
 
           {navSections.map(section=>(
             <div key={section.label} className="space-y-2">
-              {!collapsed && <p className="px-3 text-[11px] font-semibold tracking-widest text-sidebar-muted uppercase">{section.label}</p>}
+              {!collapsed && <p className="px-3 text-xs font-medium text-sidebar-muted">{section.label}</p>}
               <div className="space-y-1">
                 {section.items.map(item=>(
                   <NavItem key={item.to} {...item} collapsed={collapsed} active={pathname===item.to} onClick={closeMobile} />
@@ -208,12 +206,12 @@ export function DashboardLayout() {
           ))}
 
           <div className={cn("space-y-4", !collapsed && "border-t border-sidebar-border pt-4")}>
-            {!collapsed && <p className="px-3 text-[11px] font-semibold tracking-widest text-sidebar-muted uppercase">Operations</p>}
+            {!collapsed && <p className="px-3 text-xs font-medium text-sidebar-muted">Operations</p>}
             {/* ✅ Single unified Farmer + Collection — icons premium */}
             <CollapsibleSection label="Farmers & Collection" icon={Droplets} items={farmerCollectionItems} collapsed={collapsed} pathname={pathname} onNavigate={closeMobile} />
             <CollapsibleSection label="Milk Selling" icon={Store} items={sellingItems} collapsed={collapsed} pathname={pathname} onNavigate={closeMobile} />
             <CollapsibleSection label="Monetization" icon={CreditCard} items={financeItems} collapsed={collapsed} pathname={pathname} onNavigate={closeMobile} />
-            {!collapsed && <p className="px-3 text-[11px] font-semibold tracking-widest text-sidebar-muted uppercase pt-2">System</p>}
+            {!collapsed && <p className="px-3 text-xs font-medium text-sidebar-muted pt-2">System</p>}
             <div className={collapsed ? "space-y-1" : "space-y-1"}>
               {systemItems.slice(0,3).map(it=> <NavItem key={it.to} {...it} collapsed={collapsed} active={pathname===it.to} onClick={closeMobile} />)}
               <CollapsibleSection label="System Suite" icon={Settings} items={systemItems.slice(3)} collapsed={collapsed} pathname={pathname} onNavigate={closeMobile} />
@@ -259,7 +257,7 @@ export function DashboardLayout() {
 
         {/* Expand button when collapsed (desktop) */}
         {collapsed && (
-          <button onClick={()=>setCollapsed(false)} className="hidden lg:flex absolute -right-3 top-20 w-6 h-6 bg-card border border-border rounded-full items-center justify-center shadow-soft hover:shadow-medium transition-shadow">
+          <button onClick={()=>setCollapsed(false)} aria-label="Expand sidebar" className="hidden lg:flex absolute -right-3 top-20 w-6 h-6 bg-card border border-border rounded-full items-center justify-center shadow-soft hover:shadow-medium transition-shadow">
             <ChevronRight className="w-3.5 h-3.5" />
           </button>
         )}
@@ -268,8 +266,8 @@ export function DashboardLayout() {
       {/* Main */}
       <div className="flex-1 min-w-0 flex flex-col lg:h-screen lg:overflow-hidden">
         {/* Header */}
-        <header className="h-[64px] sticky top-0 z-30 bg-card/80 backdrop-blur-xl border-b border-border flex items-center gap-3 px-4 lg:px-6 shrink-0">
-          <button onClick={()=>setMobileOpen(true)} className="lg:hidden w-9 h-9 flex items-center justify-center rounded-lg hover:bg-muted text-foreground">
+        <header className="h-[64px] sticky top-0 z-30 bg-card border-b border-border flex items-center gap-3 px-4 lg:px-6 shrink-0">
+          <button onClick={()=>setMobileOpen(true)} aria-label="Open menu" className="lg:hidden w-9 h-9 flex items-center justify-center rounded-lg hover:bg-muted text-foreground">
             <Menu className="w-5 h-5" />
           </button>
 
@@ -292,11 +290,11 @@ export function DashboardLayout() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button className="relative w-9 h-9 flex items-center justify-center rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors">
+            <button aria-label="Notifications" className="relative w-9 h-9 flex items-center justify-center rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors">
               <Bell className="w-[18px] h-[18px]" />
               <span className="absolute top-1 right-1 w-2 h-2 bg-primary rounded-full ring-2 ring-card" />
             </button>
-            <button className="w-9 h-9 flex items-center justify-center rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors md:hidden">
+            <button aria-label="Search" className="w-9 h-9 flex items-center justify-center rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors md:hidden">
               <Search className="w-[18px] h-[18px]" />
             </button>
             <button onClick={()=>setIsDark(!isDark)} className="w-9 h-9 flex items-center justify-center rounded-lg hover:bg-muted border border-border bg-card transition-colors" title={isDark?'Light mode':'Dark mode'}>
@@ -316,7 +314,7 @@ export function DashboardLayout() {
 
         {/* Content */}
         <main className="flex-1 overflow-y-auto bg-muted/30">
-          <div className="p-4 lg:p-6 max-w-[1600px] mx-auto w-full">
+          <div className="p-4 lg:p-8 max-w-[1600px] mx-auto w-full">
             <Outlet />
           </div>
         </main>

@@ -130,3 +130,66 @@ body {
 /* Hide scrollbar */
 .no-scrollbar::-webkit-scrollbar { display:none; }
 .no-scrollbar { -ms-overflow-style:none; scrollbar-width:none; }
+
+/* Admin workspace: restrained Milkey green, neutral surfaces and a shared type rhythm.
+   Scoped to the authenticated admin shell so public pages and the mobile app are unaffected. */
+.admin-ui {
+  --background: 150 8% 98%;
+  --foreground: 150 10% 13%;
+  --card: 0 0% 100%;
+  --card-foreground: 150 10% 13%;
+  --primary: 145 58% 29%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 145 20% 94%;
+  --secondary-foreground: 145 54% 25%;
+  --muted: 150 7% 95%;
+  --muted-foreground: 150 6% 39%;
+  --accent: 145 58% 29%;
+  --success: 145 58% 29%;
+  --border: 150 8% 88%;
+  --input: 150 8% 85%;
+  --ring: 145 58% 35%;
+  --sidebar: 0 0% 100%;
+  --sidebar-foreground: 150 8% 24%;
+  --sidebar-muted: 150 5% 40%;
+  --sidebar-hover: 150 7% 96%;
+  --sidebar-border: 150 8% 90%;
+}
+.dark .admin-ui {
+  --background: 150 5% 8%;
+  --foreground: 150 7% 94%;
+  --card: 150 5% 11%;
+  --card-foreground: 150 7% 94%;
+  --primary: 145 58% 29%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 150 8% 17%;
+  --secondary-foreground: 145 50% 72%;
+  --muted: 150 5% 16%;
+  --muted-foreground: 150 5% 69%;
+  --accent: 145 58% 29%;
+  --success: 145 58% 29%;
+  --border: 150 5% 23%;
+  --input: 150 5% 27%;
+  --ring: 145 48% 58%;
+  --sidebar: 150 5% 10%;
+  --sidebar-foreground: 150 5% 85%;
+  --sidebar-muted: 150 5% 65%;
+  --sidebar-hover: 150 5% 16%;
+  --sidebar-border: 150 5% 21%;
+}
+.dark .admin-ui .text-primary,
+.dark .admin-ui .text-success { color: hsl(145 50% 68%); }
+.admin-ui main h1 { font-weight: 600; letter-spacing: -0.015em; }
+.admin-ui main th { text-transform: none; letter-spacing: 0; }
+.admin-ui main td { font-variant-numeric: tabular-nums; }
+.admin-ui main .card-hover { transition: border-color 160ms, background-color 160ms; }
+.admin-ui main .card-hover:hover { transform: none; box-shadow: none; border-color: hsl(var(--border)); }
+.admin-ui :focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .admin-ui *, .admin-ui *::before, .admin-ui *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

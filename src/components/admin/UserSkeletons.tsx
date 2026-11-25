@@ -10,5 +10,5 @@ export function ExportMenuItem({ icon, label, hint, onClick }: { icon: React.Rea
 }
 export function StatChip({ label, value, tone }: { label: string; value: string | number; tone: 'primary' | 'success' | 'muted' }) {
   const toneClass = tone==='primary'?'bg-primary/10 text-primary': tone==='success'?'bg-success/10 text-success':'bg-muted text-foreground'
-  return (<div className="bg-card border rounded-lg p-3"><p className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">{label}</p><span className={cn('inline-block px-2 py-0.5 rounded-md text-sm font-semibold capitalize', toneClass)}>{value}</span></div>)
+  return (<div className="bg-card border rounded-lg p-3"><p className="text-xs text-muted-foreground mb-2">{label}</p><span className={cn('inline-block px-2 py-0.5 rounded-md text-sm font-medium tabular-nums', toneClass)}>{value}</span></div>)
 }
