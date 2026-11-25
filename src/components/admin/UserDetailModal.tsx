@@ -276,7 +276,7 @@ export function UserDetailModal({ user, onClose, onUpdate }: Props) {
                 <div className="flex flex-col items-center mb-4 sm:mb-6">
                     <div className="relative mb-3 sm:mb-4">
                         {/* Instagram-style gradient ring */}
-                        <div className="p-[3px] rounded-full bg-gradient-to-tr from-primary via-accent to-primary">
+                        <div className="p-0.5 rounded-full bg-border">
                             <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-card overflow-hidden flex items-center justify-center border-2 border-card">
                                 {user.avatar ? (
                                     <img src={user.avatar} alt={user.name} className="w-full h-full object-cover rounded-full" />

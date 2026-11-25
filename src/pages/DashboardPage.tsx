@@ -1,9 +1,9 @@
+// Visual polish guided by Unslop, created by Damir Sokolovsky (CC BY 4.0).
 import { useState, useEffect } from 'react'
-import { Users, UserCheck, RefreshCw, Milk, Package, Image as ImageIcon, IndianRupee, CreditCard, UserPlus, BarChart3, TrendingUp, Wallet, ShoppingCart, Layers, Activity, ArrowUpRight, ArrowDownRight } from 'lucide-react'
+import { RefreshCw, ArrowUpRight, ArrowDownRight } from 'lucide-react'
 import { getDashboardAnalytics } from '../lib/api'
 import { cn } from '../lib/utils'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../components/ui/card'
-import { Badge } from '../components/ui/badge'
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, BarChart, Bar, Legend } from 'recharts'
 
 type FilterType = 'today' | 'weekly' | 'monthly' | 'yearly'
@@ -12,7 +12,7 @@ function SkeletonCard() {
   return <div className="rounded-xl border bg-card p-5"><div className="h-3 w-24 skeleton rounded" /><div className="h-8 w-20 skeleton rounded mt-4" /><div className="h-3 w-32 skeleton rounded mt-3" /></div>
 }
 function ChartSkeleton() {
-  return <Card><CardHeader><div className="h-4 w-32 skeleton rounded" /><div className="h-3 w-48 skeleton rounded mt-2" /></CardHeader><CardContent><div className="h-[280px] skeleton rounded-lg" /></CardContent></Card>
+  return <Card className="shadow-none"><CardHeader><div className="h-4 w-32 skeleton rounded" /><div className="h-3 w-48 skeleton rounded mt-2" /></CardHeader><CardContent><div className="h-[280px] skeleton rounded-lg" /></CardContent></Card>
 }
 
 export function DashboardPage() {
@@ -32,186 +32,153 @@ export function DashboardPage() {
   const filterOptions: { value: FilterType, label: string }[] = [
     { value: 'today', label: 'Today' }, { value: 'weekly', label: 'Weekly' }, { value: 'monthly', label: 'Monthly' }, { value: 'yearly', label: 'Yearly' }
   ]
-
   const fmt = (v: number) => `₹${v.toLocaleString('en-IN')}`
 
   const heroStats = [
-    { title: 'Milk Entry Value', value: fmt((analytics?.selling?.totalAmount || 0) + (analytics?.purchase?.totalAmount || 0)), sub: 'Selling + collection, all time', icon: IndianRupee, accent: 'from-emerald-500 to-green-600' },
-    { title: 'Total Users', value: (analytics?.overview.totalUsers || 0).toLocaleString('en-IN'), sub: `${analytics?.overview.activeUsers || 0} active`, icon: Users, accent: 'from-primary to-emerald-600', trend: analytics?.periodStats?.userGrowthPercent },
-    { title: 'Milk Collected', value: `${(analytics?.purchase?.totalQuantity || 0).toFixed(1)} L`, sub: `${analytics?.overview.totalMilkCollections || 0} collections`, icon: Milk, accent: 'from-sky-500 to-blue-600' },
-    { title: 'Active Plans', value: (analytics?.overview.activeSubscriptions || 0).toLocaleString('en-IN'), sub: `${analytics?.overview.totalSubscriptions || 0} total plans`, icon: CreditCard, accent: 'from-violet-500 to-purple-600' },
+    { title: 'Milk entry value', value: fmt((analytics?.selling?.totalAmount || 0) + (analytics?.purchase?.totalAmount || 0)), sub: 'Selling + collection, all time' },
+    { title: 'Total users', value: (analytics?.overview.totalUsers || 0).toLocaleString('en-IN'), sub: `${analytics?.overview.activeUsers || 0} active`, trend: analytics?.periodStats?.userGrowthPercent },
+    { title: 'Milk collected', value: `${(analytics?.purchase?.totalQuantity || 0).toFixed(1)} L`, sub: `${analytics?.overview.totalMilkCollections || 0} collections` },
+    { title: 'Active plans', value: (analytics?.overview.activeSubscriptions || 0).toLocaleString('en-IN'), sub: `${analytics?.overview.totalSubscriptions || 0} total plans` },
   ]
 
   return (
-    <div className="space-y-6 animate-fade-in pb-6 pb-20 lg:pb-0">
+    <div className="space-y-6 pb-20 lg:pb-6">
       {/* Header */}
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+      <div className="space-y-4">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-primary/10 border border-primary/20 text-primary text-xs font-semibold">
-              <Activity className="w-3 h-3" /> Live Dashboard
-            </div>
-            <h1 className="text-2xl md:text-[26px] font-bold tracking-tight mt-3">Welcome back, Admin</h1>
-            <p className="text-sm text-muted-foreground mt-1">Business overview. Period filters apply to user growth; totals are all-time.</p>
+            <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">Milkey admin</p>
+            <h1 className="mt-2 text-2xl font-semibold tracking-tight text-foreground md:text-3xl">Business overview</h1>
+            <p className="mt-2 text-sm text-muted-foreground">Period filters apply to user growth; totals are all-time</p>
           </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <div className="flex items-center gap-1 p-1 bg-card border border-border rounded-lg shadow-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 rounded-lg border bg-card p-1" aria-label="User growth period">
               {filterOptions.map(o => (
-                <button key={o.value} onClick={() => setFilter(o.value)}
-                  className={cn("px-3 py-1.5 rounded-lg text-xs font-medium transition-all", filter === o.value ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground hover:bg-muted")}>
+                <button key={o.value} onClick={() => setFilter(o.value)} aria-pressed={filter === o.value}
+                  className={cn('rounded-md px-3 py-2 text-xs font-medium transition-colors', filter === o.value ? 'bg-foreground text-background' : 'text-muted-foreground hover:bg-muted hover:text-foreground')}>
                   {o.label}
                 </button>
               ))}
             </div>
-            <button onClick={fetchAnalytics} disabled={isLoading} className="h-9 w-9 flex items-center justify-center bg-card border border-border rounded-lg hover:bg-muted transition-colors">
-              <RefreshCw className={cn("w-4 h-4", isLoading && "animate-spin")} />
+            <button onClick={fetchAnalytics} disabled={isLoading} aria-label="Refresh dashboard" title="Refresh dashboard" className="flex h-9 w-9 items-center justify-center rounded-lg border bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50">
+              <RefreshCw className={cn('h-4 w-4', isLoading && 'animate-spin')} />
             </button>
           </div>
         </div>
-
-        {error && <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-sm">{error}</div>}
+        {error && <div className="rounded-lg border border-destructive/20 bg-destructive/10 p-3 text-sm text-destructive" role="alert">{error}</div>}
       </div>
 
-      {/* Hero Stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Hero stats */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {isLoading ? Array.from({ length: 4 }).map((_, i) => <SkeletonCard key={i} />) :
-          heroStats.map(s => (
-            <Card key={s.title} className="overflow-hidden card-hover p-0">
-              <div className={cn("h-1 w-full bg-gradient-to-r", s.accent)} />
-              <CardContent className="p-5">
-                <div className="flex items-start justify-between">
-                  <div className="space-y-2">
-                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-widest">{s.title}</p>
-                    <p className="text-2xl font-bold tracking-tight">{s.value}</p>
-                    <p className="text-xs text-muted-foreground flex items-center gap-1"><span className="w-1 h-1 rounded-full bg-primary" /> {s.sub}</p>
-                  </div>
-                  <div className={cn("w-11 h-11 rounded-lg flex items-center justify-center text-white shadow-sm bg-gradient-to-br shrink-0", s.accent)}>
-                    <s.icon className="w-5 h-5" />
-                  </div>
-                </div>
+          heroStats.map((s, index) => (
+            <Card key={s.title} className="relative overflow-hidden p-5 shadow-none">
+              {index === 0 && <span className="absolute inset-y-5 left-0 w-1 rounded-r bg-primary" aria-hidden="true" />}
+              <p className="text-sm font-medium text-muted-foreground">{s.title}</p>
+              <p className="mt-4 text-2xl font-semibold tabular-nums tracking-tight text-foreground">{s.value}</p>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                <span>{s.sub}</span>
                 {s.trend !== undefined && (
-                  <div className={cn("inline-flex items-center gap-1 mt-4 px-2 py-1 rounded-full text-xs font-medium border", s.trend >= 0 ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20" : "bg-red-500/10 text-red-600 border-red-500/20")}>
-                    {s.trend >= 0 ? <ArrowUpRight className="w-3 h-3" /> : <ArrowDownRight className="w-3 h-3" />} {Math.abs(s.trend)}% vs last {filter}
-                  </div>
+                  <span className={cn('inline-flex items-center gap-1 font-medium tabular-nums', s.trend >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400')}>
+                    {s.trend >= 0 ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />} {Math.abs(s.trend)}% vs previous period
+                  </span>
                 )}
-              </CardContent>
+              </div>
             </Card>
           ))}
       </div>
 
       {/* Secondary stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
         {[
-          { label: 'Farmers', value: analytics?.overview.totalFarmers || 0, sub: `${analytics?.overview.activeFarmers || 0} active`, icon: UserPlus, color: 'bg-orange-500/10 text-orange-600 border-orange-500/20' },
-          { label: 'Members', value: analytics?.overview.totalMembers || 0, sub: `${analytics?.overview.activeMembers || 0} active`, icon: UserCheck, color: 'bg-primary/10 text-primary border-primary/20' },
-          { label: 'Products', value: analytics?.overview.totalProducts || 0, sub: `${analytics?.overview.activeProducts || 0} active`, icon: Package, color: 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20' },
-          { label: 'Banners', value: analytics?.overview.activeBanners || 0, sub: `${analytics?.overview.totalBanners || 0} total`, icon: ImageIcon, color: 'bg-sky-500/10 text-sky-600 border-sky-500/20' },
+          { label: 'Farmers', value: analytics?.overview.totalFarmers || 0, sub: `${analytics?.overview.activeFarmers || 0} active` },
+          { label: 'Members', value: analytics?.overview.totalMembers || 0, sub: `${analytics?.overview.activeMembers || 0} active` },
+          { label: 'Products', value: analytics?.overview.totalProducts || 0, sub: `${analytics?.overview.activeProducts || 0} active` },
+          { label: 'Banners', value: analytics?.overview.activeBanners || 0, sub: `${analytics?.overview.totalBanners || 0} total` },
         ].map(card => (
-          <Card key={card.label} className="p-4 flex items-center gap-3">
-            <div className={cn("w-10 h-10 rounded-lg flex items-center justify-center border shrink-0", card.color)}>
-              <card.icon className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs text-muted-foreground font-medium">{card.label}</p>
-              <p className="text-lg font-bold leading-none mt-0.5">{isLoading ? '—' : card.value}</p>
-              <p className="text-xs text-muted-foreground mt-1 truncate">{card.sub}</p>
-            </div>
+          <Card key={card.label} className="p-5 shadow-none">
+            <p className="text-sm text-muted-foreground">{card.label}</p>
+            <p className="mt-3 text-xl font-semibold tabular-nums">{isLoading ? '—' : card.value}</p>
+            <p className="mt-1 text-xs text-muted-foreground">{isLoading ? '—' : card.sub}</p>
           </Card>
         ))}
       </div>
 
-      {/* Revenue split */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      {/* Selling and collection totals */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {[
-          { title: 'Selling', amount: analytics?.selling?.totalAmount || 0, qty: analytics?.selling?.totalQuantity || 0, icon: ShoppingCart, color: 'text-emerald-600', bg: 'bg-emerald-500/10 border-emerald-500/20' },
-          { title: 'Collection', amount: analytics?.purchase?.totalAmount || 0, qty: analytics?.purchase?.totalQuantity || 0, icon: Wallet, color: 'text-violet-600', bg: 'bg-violet-500/10 border-violet-500/20' },
+          { title: 'Selling', amount: analytics?.selling?.totalAmount || 0, qty: analytics?.selling?.totalQuantity || 0 },
+          { title: 'Collection', amount: analytics?.purchase?.totalAmount || 0, qty: analytics?.purchase?.totalQuantity || 0 },
         ].map(b => (
-          <Card key={b.title} className="p-5">
-            <div className="flex items-center justify-between">
+          <Card key={b.title} className="p-5 shadow-none">
+            <div className="flex items-start justify-between gap-4">
               <div>
-                <p className="text-xs font-semibold tracking-widest uppercase text-muted-foreground">{b.title} Overview</p>
-                <p className="text-2xl font-bold mt-2">{isLoading ? '—' : fmt(b.amount)}</p>
-                <p className="text-sm text-muted-foreground mt-1 flex items-center gap-2">
-                  <Milk className="w-4 h-4" /> {isLoading ? '—' : `${b.qty.toFixed(1)} L`} total quantity
-                </p>
+                <p className="text-sm font-medium text-muted-foreground">{b.title} overview</p>
+                <p className="mt-3 text-2xl font-semibold tabular-nums">{isLoading ? '—' : fmt(b.amount)}</p>
+                <p className="mt-2 text-sm text-muted-foreground"><span className="font-medium tabular-nums text-foreground">{isLoading ? '—' : `${b.qty.toFixed(1)} L`}</span> total quantity</p>
               </div>
-              <div className={cn("w-12 h-12 rounded-lg flex items-center justify-center border", b.bg, b.color)}>
-                <b.icon className="w-6 h-6" />
-              </div>
-            </div>
-            <div className="mt-4 flex items-center gap-2 text-xs">
-              <Badge variant="outline" className="bg-card">All time</Badge>
-              <span className="text-muted-foreground">Updated just now</span>
+              <span className="text-xs text-muted-foreground">All time</span>
             </div>
           </Card>
         ))}
       </div>
 
       {/* Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Main revenue chart */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {isLoading ? <div className="lg:col-span-2"><ChartSkeleton /></div> : (
-          <Card className="lg:col-span-2 overflow-hidden">
-            <CardHeader className="flex flex-row items-center justify-between gap-4">
-              <div>
-                <CardTitle className="flex items-center gap-2"><BarChart3 className="w-4 h-4 text-primary" /> Milk Entry Trend</CardTitle>
-                <CardDescription>Selling vs collection amount • last six months</CardDescription>
-              </div>
-
+          <Card className="overflow-hidden shadow-none lg:col-span-2">
+            <CardHeader>
+              <CardTitle className="font-semibold tracking-normal">Milk entry trend</CardTitle>
+              <CardDescription>Selling vs collection amount · last six months</CardDescription>
             </CardHeader>
             <CardContent>
               <ResponsiveContainer width="100%" height={300}>
                 <AreaChart data={analytics?.charts?.monthlyGrowth || []}>
-                  <defs>
-                    <linearGradient id="sellingGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#22C55E" stopOpacity={0.3} /><stop offset="100%" stopColor="#22C55E" stopOpacity={0} /></linearGradient>
-                    <linearGradient id="purchaseGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#16A34A" stopOpacity={0.25} /><stop offset="100%" stopColor="#16A34A" stopOpacity={0} /></linearGradient>
-                  </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
                   <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} axisLine={false} tickLine={false} />
                   <YAxis tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} axisLine={false} tickLine={false} tickFormatter={(v) => `₹${(v/1000).toFixed(0)}k`} />
                   <Tooltip
                     content={({ active, payload, label }: any) => active && payload ? (
-                      <div className="rounded-xl border bg-card p-4 shadow-soft shadow-medium min-w-[160px]">
-                        <p className="text-xs text-muted-foreground mb-2">{label}</p>
-                        {payload.map((e: any, i: number) => <p key={i} className="text-sm font-medium flex justify-between gap-4" style={{ color: e.color }}><span>{e.name}</span><span>₹{e.value.toLocaleString('en-IN')}</span></p>)}
+                      <div className="min-w-[160px] rounded-lg border bg-card p-4 shadow-soft">
+                        <p className="mb-2 text-xs text-muted-foreground">{label}</p>
+                        {payload.map((e: any, i: number) => <p key={i} className="flex justify-between gap-4 text-sm font-medium tabular-nums" style={{ color: e.color }}><span>{e.name}</span><span>₹{e.value.toLocaleString('en-IN')}</span></p>)}
                       </div>
                     ) : null}
                   />
-                  <Legend />
-                  <Area type="monotone" dataKey="sellingAmount" name="Selling" stroke="#22C55E" fill="url(#sellingGrad)" strokeWidth={2} dot={false} activeDot={{ r: 4 }} />
-                  <Area type="monotone" dataKey="purchaseAmount" name="Purchase" stroke="#16A34A" fill="url(#purchaseGrad)" strokeWidth={2} dot={false} />
+                  <Legend wrapperStyle={{ fontSize: 12, paddingTop: 12 }} />
+                  <Area type="monotone" dataKey="sellingAmount" name="Selling" stroke="#18834a" fill="#18834a" fillOpacity={0.1} strokeWidth={2} dot={false} activeDot={{ r: 4 }} />
+                  <Area type="monotone" dataKey="purchaseAmount" name="Purchase" stroke="#84958c" fill="#84958c" fillOpacity={0.06} strokeWidth={2} dot={false} />
                 </AreaChart>
               </ResponsiveContainer>
             </CardContent>
           </Card>
         )}
 
-        {/* User distribution */}
         {isLoading ? <ChartSkeleton /> : (
-          <Card>
+          <Card className="shadow-none">
             <CardHeader>
-              <CardTitle>Users by Status</CardTitle>
+              <CardTitle className="font-semibold tracking-normal">Users by status</CardTitle>
               <CardDescription>Distribution of user accounts</CardDescription>
             </CardHeader>
             <CardContent>
               <ResponsiveContainer width="100%" height={220}>
                 <PieChart>
                   <Pie data={analytics?.charts.userStatusDistribution || []} cx="50%" cy="50%" innerRadius={55} outerRadius={85} paddingAngle={3} dataKey="value">
-                    {(analytics?.charts.userStatusDistribution || [{ color: '#22C55E' }, { color: '#E5E7EB' }, { color: '#EF4444' }]).map((e: any, i: number) => <Cell key={i} fill={e.color} />)}
+                    {(analytics?.charts.userStatusDistribution || [{ color: '#18834a' }, { color: '#aab7af' }, { color: '#d1d9d3' }]).map((_: any, i: number) => <Cell key={i} fill={['#18834a', '#aab7af', '#d1d9d3'][i % 3]} />)}
                   </Pie>
                   <Tooltip />
                   <Legend verticalAlign="bottom" wrapperStyle={{ fontSize: 12, paddingTop: 12 }} />
                 </PieChart>
               </ResponsiveContainer>
-              <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+              <div className="mt-4 grid grid-cols-3 gap-2 border-t pt-4">
                 {[
-                  { label: 'Active', value: analytics?.overview.activeUsers || 0, color: 'bg-emerald-500' },
-                  { label: 'New', value: analytics?.periodStats.newUsers || 0, color: 'bg-primary' },
-                  { label: 'Blocked', value: analytics?.overview.blockedUsers || 0, color: 'bg-red-500' },
+                  { label: 'Active', value: analytics?.overview.activeUsers || 0 },
+                  { label: 'New', value: analytics?.periodStats.newUsers || 0 },
+                  { label: 'Blocked', value: analytics?.overview.blockedUsers || 0 },
                 ].map(k => (
-                  <div key={k.label} className="p-2 rounded-lg bg-muted/50 border">
-                    <div className="flex items-center justify-center gap-1.5 text-xs font-medium"><span className={cn("w-2 h-2 rounded-full", k.color)} />{k.label}</div>
-                    <p className="font-bold text-sm mt-1">{k.value}</p>
+                  <div key={k.label} className="text-center">
+                    <p className="text-xs text-muted-foreground">{k.label}</p>
+                    <p className="mt-1 text-sm font-semibold tabular-nums">{k.value}</p>
                   </div>
                 ))}
               </div>
@@ -220,42 +187,41 @@ export function DashboardPage() {
         )}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {isLoading ? <><ChartSkeleton /><ChartSkeleton /></> : (
           <>
-            <Card>
+            <Card className="shadow-none">
               <CardHeader>
-                <CardTitle className="flex items-center gap-2"><Layers className="w-4 h-4 text-primary" /> Monthly Growth</CardTitle>
+                <CardTitle className="font-semibold tracking-normal">Monthly growth</CardTitle>
                 <CardDescription>New users acquired per month</CardDescription>
               </CardHeader>
               <CardContent>
                 <ResponsiveContainer width="100%" height={280}>
                   <BarChart data={analytics?.charts.monthlyGrowth || []}>
                     <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
-                    <XAxis dataKey="name" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
-                    <YAxis tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
+                    <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} axisLine={false} tickLine={false} />
+                    <YAxis tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} axisLine={false} tickLine={false} />
                     <Tooltip />
-                    <Bar dataKey="users" name="Users" fill="#22C55E" radius={[8, 8, 0, 0]} barSize={28} />
+                    <Bar dataKey="users" name="Users" fill="#18834a" radius={[3, 3, 0, 0]} barSize={28} />
                   </BarChart>
                 </ResponsiveContainer>
               </CardContent>
             </Card>
-
-            <Card>
+            <Card className="shadow-none">
               <CardHeader>
-                <CardTitle>Quantity Trend</CardTitle>
+                <CardTitle className="font-semibold tracking-normal">Quantity trend</CardTitle>
                 <CardDescription>Liters collected vs sold</CardDescription>
               </CardHeader>
               <CardContent>
                 <ResponsiveContainer width="100%" height={280}>
                   <AreaChart data={analytics?.charts.monthlyGrowth || []}>
                     <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
-                    <XAxis dataKey="name" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
-                    <YAxis tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
+                    <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} axisLine={false} tickLine={false} />
+                    <YAxis tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} axisLine={false} tickLine={false} />
                     <Tooltip />
-                    <Legend />
-                    <Area type="monotone" dataKey="sellingQty" name="Selling L" stroke="#16A34A" fill="#16A34A" fillOpacity={0.15} strokeWidth={2} />
-                    <Area type="monotone" dataKey="purchaseQty" name="Purchase L" stroke="#0EA5E9" fill="#0EA5E9" fillOpacity={0.15} strokeWidth={2} />
+                    <Legend wrapperStyle={{ fontSize: 12, paddingTop: 12 }} />
+                    <Area type="monotone" dataKey="sellingQty" name="Selling L" stroke="#18834a" fill="#18834a" fillOpacity={0.1} strokeWidth={2} />
+                    <Area type="monotone" dataKey="purchaseQty" name="Purchase L" stroke="#84958c" fill="#84958c" fillOpacity={0.06} strokeWidth={2} />
                   </AreaChart>
                 </ResponsiveContainer>
               </CardContent>
@@ -265,19 +231,12 @@ export function DashboardPage() {
       </div>
 
       {/* Bottom overview row */}
-      <div className="rounded-xl border bg-card p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
-            <Activity className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="text-sm font-semibold">Dashboard summary</p>
-            <p className="text-xs text-muted-foreground">Summary based on available dashboard data</p>
-          </div>
+      <div className="flex flex-col gap-2 rounded-xl border bg-card p-5 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="text-sm font-medium">Dashboard summary</p>
+          <p className="mt-1 text-xs text-muted-foreground">Summary based on available dashboard data</p>
         </div>
-        <div className="flex items-center gap-2">
-          <Badge variant="secondary">{analytics?.overview.totalMilkCollections || 0} collections total</Badge>
-        </div>
+        <p className="text-xs tabular-nums text-muted-foreground">{analytics?.overview.totalMilkCollections || 0} collections total</p>
       </div>
     </div>
   )

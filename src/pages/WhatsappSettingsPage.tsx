@@ -139,9 +139,9 @@ export function WhatsappSettingsPage() {
                     </div>
                     <button
                         onClick={() => setEnabled(v => !v)}
-                        className={`relative w-[52px] h-[28px] rounded-full transition-all duration-300 ${enabled ? 'bg-accent shadow-[0_0_12px_hsl(var(--accent)/0.4)]' : 'bg-muted-foreground/20'}`}
+                        className={`relative w-[52px] h-[28px] rounded-full transition-transform duration-150 ${enabled ? 'bg-accent' : 'bg-muted-foreground/20'}`}
                     >
-                        <span className={`absolute top-[3px] left-[3px] w-[22px] h-[22px] rounded-full bg-white shadow-md transition-all duration-300 ${enabled ? 'translate-x-[24px]' : 'translate-x-0'}`} />
+                        <span className={`absolute top-[3px] left-[3px] w-[22px] h-[22px] rounded-full bg-white shadow-md transition-transform duration-150 ${enabled ? 'translate-x-[24px]' : 'translate-x-0'}`} />
                     </button>
                 </div>
 

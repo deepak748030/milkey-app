@@ -22,7 +22,7 @@ export function Pagination({ page, totalPages, total, limit, onPageChange, class
   const showInfo = total !== undefined && limit !== undefined
 
   return (
-    <div className={cn('flex flex-col sm:flex-row items-center justify-between gap-3 rounded-xl border bg-card px-3 py-2 shadow-sm', className)}>
+    <div className={cn('flex flex-col sm:flex-row items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3', className)}>
       {showInfo ? (
         <p className="text-xs font-medium text-muted-foreground">
           {total === 0 ? 'No results' : `Showing ${(page - 1) * limit! + 1}–${Math.min(page * limit!, total!)} of ${total}`}
@@ -51,16 +51,16 @@ export function Pagination({ page, totalPages, total, limit, onPageChange, class
               key={idx}
               onClick={() => onPageChange(p)}
               className={cn(
-                'min-w-8 h-8 px-2.5 rounded-lg text-xs font-bold border transition-all',
+                'min-w-8 h-8 px-2.5 rounded-lg text-xs font-medium border transition-colors',
                 page === p
-                  ? 'bg-primary text-primary-foreground border-primary shadow-sm'
+                  ? 'bg-foreground text-background border-foreground'
                   : 'bg-card hover:bg-muted border-transparent hover:border-border text-foreground'
               )}
             >
               {p}
             </button>
           ) : (
-            <span key={idx} className="px-1 text-xs font-bold text-muted-foreground">…</span>
+            <span key={idx} className="px-1 text-xs font-medium text-muted-foreground">…</span>
           )
         )}
         <button
