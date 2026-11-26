@@ -3,13 +3,14 @@ import Constants from 'expo-constants';
 // EXPO_PUBLIC_API_URL is inlined by Expo for local web/native builds. app.config.js
 // also reads the repository-root .env and stores the same value in Constants.extra,
 // which makes the URL available to APK builds as well.
+const DEFAULT_API_BASE_URL = 'https://milkey-app-server-clone.vercel.app/api';
 const configuredBase =
   process.env.EXPO_PUBLIC_API_URL ||
   Constants.expoConfig?.extra?.apiBaseUrl ||
-  'https://milkey-app.onrender.com/api';
+  DEFAULT_API_BASE_URL;
 const rawBase = typeof configuredBase === 'string' && configuredBase.trim()
   ? configuredBase.trim()
-  : 'https://milkey-app.onrender.com/api';
+  : DEFAULT_API_BASE_URL;
 const baseWithoutTrailingSlashes = rawBase.replace(/\/+$/, '');
 const normalizedBase = /\/api$/i.test(baseWithoutTrailingSlashes)
   ? baseWithoutTrailingSlashes
