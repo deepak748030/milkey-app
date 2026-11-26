@@ -30,6 +30,12 @@ node scripts/easy-transfer.js
 
 Transfer में `farmers`, `purchasefarmers`, `milkcollections`, `payments`, `advances`, `ratecharts`, `ratechartsettings`, `milkratesettings`, `collectionmobilereservations` और `admins` नहीं जाते। Full backup में `admins` और Collection section का data बना रहता है। Clone में पहले से `admins` हों तो उन्हें बिना बदलाव रहने दिया जाता है; केवल Collection section के listed data के पहले से मौजूद होने पर script रुकती है, उसे delete नहीं करती। Selling और shared `printsettings` शामिल हैं; बाकी user/settings data सिर्फ `admins` छोड़ने से exclude नहीं होता। IDs का conflict या unique-index/validation failure भी रुकने का कारण है। Error कभी-कभी कुछ inserts के बाद आ सकता है; rollback का दावा न करें।
 
+## Error की जानकारी
+
+Backup comparison रुकने पर collection के लिए `backup` (सहेजी संख्या), `scanned`, `live`, `exact`, `missing-in-live` और `different-BSON` counts दिखेंगे। `missing-in-live` का मतलब है backup वाला ID तुलना के समय live में नहीं मिला; `different-BSON` का मतलब वही ID मिला पर उसके BSON bytes अलग थे। `live` count अलग हो तो records जुड़ने या हटने की संभावना है। ये सिर्फ observations हैं: समान count से updates न होने की पुष्टि नहीं होती, और bytes अलग होने से यह निश्चित नहीं होता कि किसने या क्यों बदलाव किया। Concurrent writes और BSON field order जैसी वजहें जाँचें। असफल backup session अधूरा है; उसे resume न करें।
+
+कुछ filesystem और MongoDB errors पर चरण, सुरक्षित code और सामान्य कारण दिखाई देगा। Unknown errors का पूरा message नहीं दिखाया जाता क्योंकि उसमें URI, credentials या customer data हो सकता है। Error output भेजने से पहले भी जाँचें कि कोई secret न हो। यह diagnostics safety checks या backup/restore-test की आवश्यकता को नहीं बदलता।
+
 ## रुकने के बाद resume
 
 एक ही command फिर चलाएँ और `2` चुनें:

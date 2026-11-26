@@ -19,6 +19,33 @@ const stop = message => { throw new SafeStop(message); };
 const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const metadata = value => BSON.EJSON.stringify(value, { relaxed: false });
 
+// Report only collection names and counts, never records, credentials or IDs.
+function inventoryDifference(before, after) {
+  const old = new Map(before.map(item => [item.name, item]));
+  const current = new Map(after.map(item => [item.name, item]));
+  const differences = [];
+  for (const name of new Set([...old.keys(), ...current.keys()])) {
+    const a = old.get(name), b = current.get(name);
+    if (!a) differences.push(`${name}: collection appeared`);
+    else if (!b) differences.push(`${name}: collection disappeared`);
+    else {
+      if (a.count !== b.count) differences.push(`${name}: count ${a.count} -> ${b.count}`);
+      if (a.options !== b.options) differences.push(`${name}: collection options differ`);
+      if (a.indexes !== b.indexes) differences.push(`${name}: index metadata differs`);
+    }
+  }
+  return differences.join('; ');
+}
+
+function comparisonFailure(label, name, expected, result, liveCount) {
+  const counts = `backup=${expected}, scanned=${result.count}, live=${liveCount}, exact=${result.matched}, missing-in-live=${result.missing}, different-BSON=${result.conflicts}`;
+  return `Backup comparison failed for ${label}/${name}: ${counts}. ` +
+    'Missing means a backed-up ID was not found during comparison; different-BSON means the same ID had different bytes. ' +
+    'A live count difference can include additions or deletions; matching counts do not rule out changes. ' +
+    'These observations do not prove the cause: concurrent writes, field order/BSON differences or other changes may be involved. ' +
+    'Keep writers stopped and investigate; this backup session is incomplete.';
+}
+
 async function inventory(db) {
   const info = await db.listCollections({}, { nameOnly: false }).toArray();
   const result = [];
@@ -61,12 +88,12 @@ async function snapshot(db, directory, label, log = console.log) {
       }
       await file.sync();
     } finally { await cursor.close(); await file.close(); }
-    if (count !== entry.count) stop('A collection changed while the backup was being made.');
+    if (count !== entry.count) stop(`A collection changed while the backup was being made: ${label}/${entry.name}, before=${entry.count}, saved=${count}. This backup session is incomplete.`);
     entries.push({ ...entry, file: filename, sha256: hash.digest('hex') });
     log(`${label}: ${entry.name} — ${count} records saved`);
   }
   const after = await inventory(db);
-  if (JSON.stringify(before) !== JSON.stringify(after)) stop('Database metadata or counts changed during backup.');
+  if (JSON.stringify(before) !== JSON.stringify(after)) stop(`Database metadata or counts changed during ${label} backup: ${inventoryDifference(before, after) || 'inventory ordering differs'}. This backup session is incomplete.`);
   const manifest = { format: 'milkey-raw-bson-v1', database: db.databaseName, createdAt: new Date().toISOString(), entries };
   await fsp.writeFile(path.join(directory, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
   const fileDb = await openSnapshot(directory);
@@ -75,9 +102,10 @@ async function snapshot(db, directory, label, log = console.log) {
     log(`${label}: ${entry.name} backup ki jaanch shuru.`);
     const result = await scanCollection(fileDb.collection(entry.name), db.collection(entry.name), { batchSize: 100, delayMs: 0 }, null, log);
     const count = await db.collection(entry.name).countDocuments({}, { readConcern: { level: 'majority' } });
-    if (result.count !== entry.count || count !== entry.count || result.missing || result.conflicts) stop(`Backup comparison failed for ${entry.name}.`);
+    if (result.count !== entry.count || count !== entry.count || result.missing || result.conflicts) stop(comparisonFailure(label, entry.name, entry.count, result, count));
   }
-  if (JSON.stringify(before) !== JSON.stringify(await inventory(db))) stop('Database changed during backup comparison.');
+  const afterComparison = await inventory(db);
+  if (JSON.stringify(before) !== JSON.stringify(afterComparison)) stop(`Database metadata or counts changed during ${label} backup comparison: ${inventoryDifference(before, afterComparison) || 'inventory ordering differs'}. This backup session is incomplete.`);
   log(`${label}: all backed-up records compared exactly. A separate restore test is still required.`);
   return fileDb;
 }
@@ -202,6 +230,41 @@ async function transferSession(directory, targetClient, options = OPTIONS, log =
   return runMigration(source, targetClient.db(), options, log);
 }
 
+// Driver and filesystem error messages may contain URIs, document values or
+// paths. Only print fixed explanations and allowlisted codes, never err.message.
+function formatFailure(err, phase) {
+  if (err instanceof SafeStop) return `STOP: ${err.message}`;
+  const fileCodes = {
+    ENOENT: 'A required local file or folder was not found. Check the backup folder and its session/manifest files.',
+    EACCES: 'Access to a local file or folder was denied. Check permissions.',
+    EPERM: 'A local filesystem operation was not permitted. Check permissions or file locks.',
+    ENOSPC: 'The local disk is full. Free space without deleting the backups.',
+    EEXIST: 'A local file or folder already exists; the script will not overwrite it.',
+    EMFILE: 'The process has too many open files.',
+    EIO: 'A local input/output error occurred. Check the disk.',
+    MODULE_NOT_FOUND: 'A required Node.js module was not found. Check the server-clone dependency installation.',
+  };
+  const mongoCodes = {
+    13: 'MongoDB denied the operation. Check the database user permissions.',
+    18: 'MongoDB authentication failed. Check the URI and database user.',
+    26: 'A MongoDB namespace was not found; check whether the collection changed.',
+    48: 'A MongoDB collection already exists; concurrent creation or an earlier attempt may be involved.',
+    50: 'A MongoDB operation exceeded its time limit.',
+    85: 'MongoDB reported an index options conflict; existing indexes were not changed.',
+    86: 'MongoDB reported an index key/name conflict; existing indexes were not changed.',
+    91: 'MongoDB reported a shutdown or interruption.',
+    121: 'MongoDB rejected a document due to collection validation.',
+    11000: 'MongoDB reported a duplicate key; an existing unique index may conflict with a record.',
+  };
+  let detail;
+  if (typeof err?.code === 'string' && Object.hasOwn(fileCodes, err.code)) detail = `${err.code}: ${fileCodes[err.code]}`;
+  else if (Number.isSafeInteger(err?.code)) detail = `Error code ${err.code}: ${mongoCodes[err.code] || 'No safe explanation is available for this code.'}`;
+  else if (['MongoServerSelectionError', 'MongoNetworkError', 'MongoNetworkTimeoutError'].includes(err?.name)) detail = `${err.name}: Database connection or network selection failed. Check connectivity and deployment status; the exact cause is unknown.`;
+  else detail = 'The exact cause is unknown; the raw error is hidden because it may contain credentials or customer data.';
+  return `STOP: Operation failed during ${phase}. ${detail} ` +
+    'Do not delete or alter backup files. If clone preparation or transfer had started, partial collections, indexes or inserts may exist; inspect before retrying.';
+}
+
 function ask(rl, question, secret = false) {
   return new Promise(resolve => {
     process.stdout.write(question);
@@ -222,6 +285,7 @@ async function main() {
   process.umask(0o077);
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true, historySize: 0 });
   const clients = [];
+  let phase = 'prompting';
   try {
     console.log('1 = Naya backup aur transfer    2 = Purane backup se resume');
     const mode = await ask(rl, '1 ya 2 likhein: ');
@@ -235,9 +299,12 @@ async function main() {
     } else dir = path.resolve(await ask(rl, 'Pehle dikhaya backup folder ka path paste karein: '));
     const targetUri = await ask(rl, 'CLONE ka URI paste karke Enter dabayein (chhupa rahega): ', true);
     const target = new MongoClient(targetUri, settings); clients.push(target);
+    phase = 'old server connection';
     if (source) await source.connect();
+    phase = 'clone connection';
     await target.connect();
     if (mode === '1') {
+      phase = 'old server inventory';
       console.log(`Old server: ${endpoint(source)} / database ${source.db().databaseName}`);
       console.log(`Clone: ${endpoint(target)} / database ${target.db().databaseName}`);
       console.log("URI mein database na ho to default 'test' hota hai. Dhyan se jaanch lein ki ye app ke sahi databases hain.");
@@ -245,18 +312,23 @@ async function main() {
       if (!sourceInfo.length) stop('Source database has no application collections. Check the URI.');
       for (const c of sourceInfo) console.log(`Old server: ${c.name} — ${c.count} records`);
       await yes(rl, 'Old server, clone aur dikhaya database data sahi hai?');
+      phase = 'backup creation or comparison';
       dir = await createSession(source, target);
     } else console.log(`Clone: ${endpoint(target)} / database ${target.db().databaseName}`);
     console.log(`Backup folder: ${dir}`);
     console.log('Backup ke records compare hue hain, par alag database par restore test NAHI hua.');
     await yes(rl, 'Clone ki writes band hain aur DONO databases ke alag restore-tested backups maujood hain?');
+    phase = 'backup verification, clone preparation or transfer';
     const result = await transferSession(dir, target);
     if (!result.complete) { console.log('Incomplete. Choose option 2 later and use the same backup folder.'); process.exitCode = 2; }
     else console.log('Transfer and exact-record verification completed. Check the app before allowing clone writes.');
+  } catch (err) {
+    console.error(formatFailure(err, phase));
+    process.exitCode = 1;
   } finally { rl.close(); await Promise.allSettled(clients.map(client => client.close())); }
 }
 if (require.main === module) main().catch(err => {
-  console.error(err instanceof SafeStop ? `STOP: ${err.message}` : `STOP: Operation failed${typeof err?.code === 'number' ? ` (code ${err.code})` : ''}. Existing records were not deleted or overwritten. Inspect the backup folder before retrying.`);
+  console.error(formatFailure(err, 'startup or cleanup'));
   process.exitCode = 1;
 });
-module.exports = { inventory, snapshot, readDocuments, openSnapshot, verifyFiles, identity, endpoint, ask, createSession, transferSession };
+module.exports = { inventory, snapshot, readDocuments, openSnapshot, verifyFiles, identity, endpoint, ask, createSession, transferSession, formatFailure };

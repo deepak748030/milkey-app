@@ -218,6 +218,7 @@ async function runMigration(sourceDb, targetDb, options, log = console.log) {
   }
   const writer = { inserted: 0, maxWrites: options.maxWrites };
   for (const name of names) {
+    log(`${name}: insert phase starting.`);
     const result = await scanCollection(sourceDb.collection(name), targetDb.collection(name), options, writer, log);
     if (result.conflicts) stop('Target changed or a conflict occurred during copy. Stop and inspect.');
     if (result.stopped) {
