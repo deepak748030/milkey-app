@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { BSON } = require('mongoose').mongo;
-const { createSession, transferSession, openSnapshot, verifyFiles, snapshot } = require('../scripts/easy-transfer');
+const { createSession, transferSession, openSnapshot, verifyFiles, snapshot, formatFailure } = require('../scripts/easy-transfer');
 const { restoreTest } = require('../scripts/restore-easy-backup');
 const { backupServer } = require('../../server/scripts/easy-backup');
 const { cloneSchemas, indexMatches } = require('../scripts/provision-clone');
@@ -324,6 +324,49 @@ test('backups can be restored and compared on a third empty deployment, never ol
   }
   await assert.rejects(()=>restoreTest(session,'target',isolated,quiet),/not completely empty/);
   assert.equal(target.cols.users.writes,0); assert.equal(source.cols.users.writes,0);
+});
+
+test('backup comparison reports missing, differing BSON and live count without exposing records',async t=>{
+  for (const scenario of ['missing','different','added']) {
+    const root=await temp(t), {source}=setup();
+    const col=source.cols.users, find=col.find.bind(col); let changed=false;
+    col.find=(query,opts)=>{
+      if(query._id && !changed) {
+        changed=true;
+        if(scenario==='missing') col.docs.delete(id(rec(1)));
+        if(scenario==='different') col.docs.set(id(rec(1)),rec(1,987654));
+        if(scenario==='added') col.docs.set(id(rec(99)),rec(99));
+      }
+      return find(query,opts);
+    };
+    await assert.rejects(()=>snapshot(source,path.join(root,scenario),'source',quiet),error=>{
+      assert.match(error.message,/Backup comparison failed for source\/users/);
+      assert.match(error.message,/backup=3, scanned=3/);
+      assert.match(error.message,scenario==='missing'?/live=2, exact=2, missing-in-live=1, different-BSON=0/:scenario==='different'?/live=3, exact=2, missing-in-live=0, different-BSON=1/:/live=4, exact=3, missing-in-live=0, different-BSON=0/);
+      assert.match(error.message,/do not prove the cause/);
+      assert.doesNotMatch(error.message,/987654|000000000000000000000001/);
+      return true;
+    });
+    assert.equal(col.writes,0);
+  }
+});
+
+test('backup reports the collection and counts when data changes during file creation',async t=>{
+  const root=await temp(t), {source}=setup(), col=source.cols.users, find=col.find.bind(col);
+  col.find=(query,opts)=>{const cursor=find(query,opts);col.docs.set(id(rec(99)),rec(99));return cursor;};
+  await assert.rejects(()=>snapshot(source,path.join(root,'count'),'source',quiet),/users: count 3 -> 4|users, before=3, saved=4/);
+});
+
+test('safe operational errors show allowlisted codes and phase but never raw message or customer data',()=>{
+  for(const [code,expected] of [['ENOENT',/required local file/],['ENOSPC',/disk is full/],[11000,/duplicate key/],[13,/permissions/],[121,/validation/],['secret-code',/exact cause is unknown/]]) {
+    const e=new Error('mongodb+srv://user:SECRET@host/customer-record'); e.code=code;
+    const message=formatFailure(e,'backup creation or comparison');
+    assert.match(message,expected); assert.match(message,/backup creation or comparison/);
+    assert.doesNotMatch(message,/SECRET|customer-record|mongodb\+srv|secret-code/);
+  }
+  const e=new Error('secret'); e.name='MongoServerSelectionError';
+  assert.match(formatFailure(e,'clone connection'),/connection or network selection failed/);
+  assert.doesNotMatch(formatFailure(e,'clone connection'),/secret/);
 });
 
 test('snapshot creation rejects a changed source while backing up',async t=>{

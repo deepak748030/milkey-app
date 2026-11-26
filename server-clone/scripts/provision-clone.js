@@ -159,6 +159,7 @@ async function provisionClone(source, target, session, directory, options, log =
   if (!pending.length) return;
   log(`Clone mein ${pending.length} missing ya incomplete collections/indexes prepare honge; existing collections nahi badlenge.`);
   for (const name of pending) {
+    log(`Clone: ${name} collection/index preparation shuru.`);
     let state = journal.entries[name];
     if (!state || state.phase === 'intent') {
       if (await collectionInfo(target, name)) stop(`Clone collection ${name} appeared during preflight; no changes made to it.`);
