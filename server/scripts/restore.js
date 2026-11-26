@@ -41,6 +41,13 @@ const DRY_RUN = hasFlag('--dry-run');
 const BATCH_SIZE = parseInt(getArg('--batch', '500'), 10);
 const TARGET_DB = getArg('--db') || process.env.MONGODB_DB_NAME || null;
 
+// This legacy EJSON restore cannot read the new mongodump archive, and its
+// upsert/drop modes can overwrite or destroy existing data. Fail explicitly.
+if (INPUT_DIR && (INPUT_DIR.endsWith('.archive.gz') || fs.existsSync(path.join(INPUT_DIR, 'MANIFEST.json')) || fs.existsSync(path.join(INPUT_DIR, 'INCOMPLETE.archive.gz')))) {
+    console.error('STOP: This legacy restore cannot read the new backup archive. See server/scripts/BACKUP_GUIDE.md.');
+    process.exit(1);
+}
+
 if (!INPUT_DIR) {
     console.error('\n❌ Backup folder nahi diya!');
     console.error('   Usage: node server/scripts/restore.js --in ./backups/backup-2024-...'); 
