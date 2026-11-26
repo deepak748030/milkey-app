@@ -41,7 +41,7 @@ class Client {
   db(name) { return name==='admin'?{command:async()=>({setName:this.setName})}:this.database; }
 }
 const setup = () => {
-  const source=new DB('test',{users:new Collection([rec(1),rec(2),rec(3)]),farmers:new Collection([rec(5)]),printsettings:new Collection([rec(4)])});
+  const source=new DB('test',{admins:new Collection([rec(6)]),users:new Collection([rec(1),rec(2),rec(3)]),farmers:new Collection([rec(5)]),printsettings:new Collection([rec(4)])});
   const target=new DB('test',{users:new Collection([rec(9)]),farmers:new Collection(),printsettings:new Collection()});
   return { source, target, src:new Client('old-cluster',source), dst:new Client('clone-cluster',target) };
 };
@@ -53,15 +53,28 @@ test('two distinct clusters with the same default database get full local backup
   const oldBackup=await openSnapshot(path.join(session,'source'));
   const cloneBackup=await openSnapshot(path.join(session,'target'));
   assert.equal(oldBackup.manifest.entries.find(x=>x.name==='farmers').count,1);
+  assert.equal(oldBackup.manifest.entries.find(x=>x.name==='admins').count,1);
   assert.equal(cloneBackup.manifest.entries.find(x=>x.name==='users').count,1);
   await verifyFiles(oldBackup); await verifyFiles(cloneBackup);
   const existing=target.cols.users.docs.get(id(rec(9)));
   const result=await transferSession(session,dst,options(),quiet);
   assert.equal(result.complete,true); assert.equal(result.written,4);
   assert.equal(target.cols.farmers.docs.size,0);
+  assert.equal(target.cols.admins,undefined);
   assert.ok(existing.equals(target.cols.users.docs.get(id(rec(9)))));
   assert.equal(source.cols.users.writes,0); assert.equal(source.cols.farmers.writes,0);
   for(const [k,v] of source.cols.users.docs) assert.ok(v.equals(target.cols.users.docs.get(k)));
+});
+
+test('clone admin accounts stay untouched even if their IDs conflict with source admin accounts',async t=>{
+  const root=await temp(t); const {source,target,src,dst}=setup();
+  target.cols.admins=new Collection([rec(6,999),rec(7)]);
+  const before=[...target.cols.admins.docs.values()].map(v=>v.toString('hex'));
+  const session=await createSession(src,dst,quiet,root);
+  const result=await transferSession(session,dst,options(),quiet);
+  assert.equal(result.complete,true);
+  assert.deepEqual([...target.cols.admins.docs.values()].map(v=>v.toString('hex')),before);
+  assert.equal(target.cols.admins.writes,0); assert.equal(source.cols.admins.writes,0);
 });
 
 test('resume reuses the original immutable backup even when source changes later',async t=>{
