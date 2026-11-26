@@ -117,8 +117,13 @@ async function main() {
   try { await client.connect(); await runBackup(client.db(options.database), options); }
   finally { await client.close(); }
 }
-if (require.main === module) main().catch(err => {
-  console.error(err instanceof SafeStop ? `STOP: ${err.message}` : `STOP: Backup failed${typeof err?.code === 'number' ? ` (code ${err.code})` : ''}. Do not rely on incomplete files.`);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  // With no flags, use the simpler interactive server-only backup. The
+  // existing explicit-flag mongodump workflow remains available unchanged.
+  if (process.argv.length === 2) require('./easy-backup').runMain();
+  else main().catch(err => {
+    console.error(err instanceof SafeStop ? `STOP: ${err.message}` : `STOP: Backup failed${typeof err?.code === 'number' ? ` (code ${err.code})` : ''}. Do not rely on incomplete files.`);
+    process.exitCode = 1;
+  });
+}
 module.exports = { SafeStop, parseArgs, inspectDatabase, fileHash, runBackup };

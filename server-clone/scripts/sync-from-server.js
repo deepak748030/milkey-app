@@ -3,7 +3,7 @@
 // Snapshot-only, insert-only Server -> Server-Clone migration.
 // See SYNC_GUIDE.md. Never reads credentials from arguments or .env.example.
 const crypto = require('node:crypto');
-const { MongoClient, BSON } = require('mongoose').mongo;
+const { MongoClient, BSON } = require('./mongoose-loader').mongo;
 
 // These are the app's Collection section, not MongoDB collections in general.
 // Print settings are shared with Selling and are intentionally not excluded.

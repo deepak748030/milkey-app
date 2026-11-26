@@ -1,5 +1,23 @@
 # Atlas single-database backup using `backup.js`
 
+## आसान तरीका: सिर्फ पुराने server का backup
+
+```powershell
+cd server
+npm ci
+node scripts/backup.js
+```
+
+कोई option न देने पर command सिर्फ पुराने server का URI hidden prompt में माँगती है; clone का URI नहीं माँगती और clone से connect नहीं करती। `.env` या अलग database नाम नहीं चाहिए। URI में नाम न होने पर MongoDB का default `test` database चुना जाता है। Script host, database और collection counts दिखाती है; **सही server और data जाँचकर ही yes कहें**। Backup के दौरान server की सभी writes/jobs/triggers बंद हों; script lock नहीं लगा सकती।
+
+पूरे server database का local raw-BSON backup (Collection सहित) `backups/server-backup-.../source/` में बनेगा और records original से exactly compare होंगे। पूरा path command दिखाएगी। `session.json` न हो तो backup incomplete है। Script data को update/delete नहीं करती। URI terminal में छिपा रहता है; backup folder private रखें। Atlas users/settings और external files इसमें नहीं हैं। TTL, view, capped/time-series या unsupported deployment पर script रुकेगी। बिना URI के नाम का database अनुमान सही है, इसकी पुष्टि केवल आप कर सकते हैं।
+
+यह **custom raw-BSON backup** है, नीचे वाला mongodump archive नहीं। Restore परीक्षण के लिए server-clone dependencies उपलब्ध हों, फिर `node ../server-clone/scripts/restore-easy-backup.js` चलाएँ और backup folder path, `source` तथा एक अलग empty test deployment का URI दें। वह original server से अलग replica set होना चाहिए; clone को भी target न चुनें (server-only backup clone की identity नहीं जानता)। Restore tool test DB में inserts और indexes बनाता है; पुराने server पर कभी restore न करें। Restored data, indexes, options और app behavior अलग से जाँचें। एक अलग restore-tested backup भी रखें। नए backup/restore scripts अभी केवल simulated tests पर जाँचे गए हैं, live Atlas पर नहीं।
+
+## पुराना explicit-options तरीका: mongodump
+
+जब `--dry-run` या अन्य options दिए जाते हैं, `backup.js` नीचे दिया गया mongodump workflow चलाती है; इसमें पहले जैसे environment variables और MongoDB Database Tools आवश्यक हैं।
+
 This is a **logical MongoDB database backup**, not an Atlas cluster snapshot. It includes the entire named application database, including all Collection data, as a compressed `mongodump` archive; this is separate from the later migration, which excludes Collection data. It does not include Atlas users, network/project settings, deployment configuration, files stored outside MongoDB, or other databases. Back up those separately. Do not use the old shell scripts or the legacy `restore.js`: the latter can overwrite or drop data and cannot read this new archive.
 
 ## Important safety requirements

@@ -1,5 +1,7 @@
 # Server → server-clone: snapshot migration (Collection section excluded)
 
+For the newer interactive two-URI workflow and its different local BSON backup format, see [EASY_TRANSFER_GUIDE.md](EASY_TRANSFER_GUIDE.md). Both workflows still require verified backups, stopped writers, and testing on disposable databases before production.
+
 **Do not use the old backup/migrate scripts or old examples for this migration.** They may have different behavior, including overwrite/drop options and incomplete exclusions. The old `server/scripts/sync-to-clone.js` has been disabled to prevent accidental use. This guide is only for the new `server-clone/scripts/sync-from-server.js`. Nothing here runs automatically.
 
 ## What is and is not copied
