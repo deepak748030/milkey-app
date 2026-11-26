@@ -11,10 +11,13 @@ const EXCLUDED = new Set([
   'farmers', 'purchasefarmers', 'milkcollections', 'payments', 'advances',
   'ratecharts', 'ratechartsettings', 'milkratesettings', 'collectionmobilereservations',
 ]);
+// Admin accounts are also excluded from the source copy, but unlike the
+// Collection section, existing admins on the clone must be left alone.
+const SOURCE_ONLY_EXCLUDED = new Set(['admins']);
 // Source model-backed namespaces. Unknown data is never silently skipped or
 // copied: stop so its meaning and target schema can be reviewed first.
 const INCLUDED = new Set([
-  'admins', 'appversions', 'banners', 'customforms', 'feedbacks', 'members',
+  'appversions', 'banners', 'customforms', 'feedbacks', 'members',
   'memberpayments', 'notifications', 'orders', 'paymentsettings', 'printsettings',
   'products', 'referrals', 'referralconfigs', 'sellingentries', 'sociallinks',
   'subscriptions', 'users', 'usersubscriptions', 'whatsappmessagelogs',
@@ -109,7 +112,7 @@ async function inspectCollections(sourceDb, targetDb) {
   const names = [];
   for (const c of source) {
     if (c.name.startsWith('system.')) continue;
-    if (EXCLUDED.has(c.name.toLowerCase())) continue;
+    if (EXCLUDED.has(c.name.toLowerCase()) || SOURCE_ONLY_EXCLUDED.has(c.name)) continue;
     if (!INCLUDED.has(c.name)) stop('Source contains an unknown namespace; review it before migrating.');
     if ((c.type && c.type !== 'collection') || c.options?.capped || c.options?.timeseries) stop('Source has an unsupported view, capped or time-series collection.');
     const destination = targetByName.get(c.name);
@@ -193,6 +196,7 @@ async function scanCollection(source, target, options, writer, log) {
 async function runMigration(sourceDb, targetDb, options, log = console.log) {
   const names = await inspectCollections(sourceDb, targetDb);
   log(`Collection section excluded: ${[...EXCLUDED].join(', ')}`);
+  log(`Additional source-only exclusions: ${[...SOURCE_ONLY_EXCLUDED].join(', ')}; existing target records are retained.`);
   log(`Source namespaces to inspect: ${names.length}; target Collection section is empty.`);
   const baselines = new Map();
   let missing = 0, conflicts = 0;
@@ -258,4 +262,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { EXCLUDED, INCLUDED, SafeStop, parseArgs, databaseNames, inspectCollections, scanCollection, runMigration };
+module.exports = { EXCLUDED, SOURCE_ONLY_EXCLUDED, INCLUDED, SafeStop, parseArgs, databaseNames, inspectCollections, scanCollection, runMigration };

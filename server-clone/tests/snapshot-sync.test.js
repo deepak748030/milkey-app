@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { BSON } = require('mongoose').mongo;
-const { EXCLUDED, INCLUDED, parseArgs, databaseNames, runMigration } = require('../scripts/sync-from-server');
+const { EXCLUDED, SOURCE_ONLY_EXCLUDED, INCLUDED, parseArgs, databaseNames, runMigration } = require('../scripts/sync-from-server');
 
 const raw = obj => BSON.serialize(obj);
 const key = value => raw({ value }).toString('base64');
@@ -65,7 +65,7 @@ test('source model namespaces are explicitly classified, and included schemas do
   for (const file of fs.readdirSync(dir).filter(f => f.endsWith('.js'))) {
     const model = require(path.join(dir, file));
     const name = model.collection.name;
-    assert.ok(INCLUDED.has(name) !== EXCLUDED.has(name), `${file} must be classified exactly once`);
+    assert.equal([INCLUDED, EXCLUDED, SOURCE_ONLY_EXCLUDED].filter(group => group.has(name)).length, 1, `${file} must be classified exactly once`);
     if (INCLUDED.has(name)) {
       model.schema.eachPath((field, type) => {
         assert.ok(!excludedModels.has(type.options?.ref), `${file} ${field} references excluded data`);
@@ -100,6 +100,34 @@ test('audit is read-only, apply copies BSON exactly and excludes all Collection 
   assert.deepEqual(Array.from(source.cols.users.docs.values()).map(x=>x.toString('hex')),before);
   await runMigration(source,target,opts({mode:'verify'}),quiet);
   assert.equal(countWrites(source),0);
+});
+
+test('admin collection is not copied, need not exist on clone, and existing clone admins are untouched', async () => {
+  for (const existing of [false, true]) {
+    const {source,target}=setup();
+    source.cols.admins=new FakeCollection('admins',[sourceRecord(10),sourceRecord(11)]);
+    if (existing) {
+      const different=doc(sourceRecord(10)); different.n=new BSON.Int32(999);
+      target.cols.admins=new FakeCollection('admins',[raw(different),sourceRecord(12)]);
+    }
+    const sourceBefore=Array.from(source.cols.admins.docs.values()).map(x=>x.toString('hex'));
+    const targetBefore=existing ? Array.from(target.cols.admins.docs.values()).map(x=>x.toString('hex')) : null;
+    const result=await runMigration(source,target,opts(),quiet);
+    assert.equal(result.complete,true); assert.equal(result.written,4);
+    assert.deepEqual(Array.from(source.cols.admins.docs.values()).map(x=>x.toString('hex')),sourceBefore);
+    if (existing) {
+      assert.deepEqual(Array.from(target.cols.admins.docs.values()).map(x=>x.toString('hex')),targetBefore);
+      assert.equal(target.cols.admins.inserts,0);
+    } else assert.equal(target.cols.admins,undefined);
+  }
+});
+
+test('excluding admins never hides other missing target collections', async () => {
+  const {source,target}=setup();
+  source.cols.admins=new FakeCollection('admins',[sourceRecord(10)]);
+  source.cols.appversions=new FakeCollection('appversions',[sourceRecord(11)]);
+  await assert.rejects(()=>runMigration(source,target,opts(),quiet),/Target collection missing: appversions/);
+  assert.equal(countWrites(target),0);
 });
 
 test('preflight prevents any insert if an existing target ID differs', async () => {
