@@ -30,7 +30,7 @@
     "production-apk": {
       "distribution": "store",
       "credentialsSource": "remote",
-      "autoIncrement": true,
+      "autoIncrement": false,
       "android": {
         "buildType": "apk"
       }
