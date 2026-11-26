@@ -86,7 +86,7 @@ function addHash(hash, raw) {
   hash.update(size); hash.update(raw);
 }
 
-async function inspectCollections(sourceDb, targetDb) {
+async function inspectCollections(sourceDb, targetDb, { allowMissing = false } = {}) {
   const source = await sourceDb.listCollections({}, { nameOnly: false }).toArray();
   const target = await targetDb.listCollections({}, { nameOnly: false }).toArray();
   const targetByName = new Map(target.map(c => [c.name, c]));
@@ -116,8 +116,8 @@ async function inspectCollections(sourceDb, targetDb) {
     if (!INCLUDED.has(c.name)) stop('Source contains an unknown namespace; review it before migrating.');
     if ((c.type && c.type !== 'collection') || c.options?.capped || c.options?.timeseries) stop('Source has an unsupported view, capped or time-series collection.');
     const destination = targetByName.get(c.name);
-    if (!destination) stop(`Target collection missing: ${c.name}. Provision and review its indexes before migration.`);
-    if ((destination.type && destination.type !== 'collection') || destination.options?.capped || destination.options?.timeseries) stop('Target has an unsupported view, capped or time-series collection.');
+    if (!destination && !allowMissing) stop(`Target collection missing: ${c.name}. Provision and review its indexes before migration.`);
+    if (destination && ((destination.type && destination.type !== 'collection') || destination.options?.capped || destination.options?.timeseries)) stop('Target has an unsupported view, capped or time-series collection.');
     names.push(c.name);
   }
   return names.sort();

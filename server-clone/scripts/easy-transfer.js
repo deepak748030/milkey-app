@@ -1,6 +1,7 @@
 'use strict';
 
-// Two-URI workflow. MongoDB writes are insert-only and only go to the clone.
+// Two-URI workflow. Creates missing clone collections/indexes and inserts
+// documents only on the clone. Never updates/deletes existing records.
 // This is NOT an online-consistent backup: the operator must stop all writers.
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -71,7 +72,8 @@ async function snapshot(db, directory, label, log = console.log) {
   const fileDb = await openSnapshot(directory);
   // Compare each backed-up document against the live, still-quiescent database.
   for (const entry of entries) {
-    const result = await scanCollection(fileDb.collection(entry.name), db.collection(entry.name), { batchSize: 100, delayMs: 0 }, null);
+    log(`${label}: ${entry.name} backup ki jaanch shuru.`);
+    const result = await scanCollection(fileDb.collection(entry.name), db.collection(entry.name), { batchSize: 100, delayMs: 0 }, null, log);
     const count = await db.collection(entry.name).countDocuments({}, { readConcern: { level: 'majority' } });
     if (result.count !== entry.count || count !== entry.count || result.missing || result.conflicts) stop(`Backup comparison failed for ${entry.name}.`);
   }
@@ -190,6 +192,12 @@ async function transferSession(directory, targetClient, options = OPTIONS, log =
   const source = await openSnapshot(path.join(directory, 'source'));
   const originalTarget = await openSnapshot(path.join(directory, 'target'));
   await verifyFiles(source); await verifyFiles(originalTarget);
+  // Provision only after the verified snapshot and target identity checks.
+  // Audit/verify modes remain strictly read-only.
+  if (options.mode === 'apply') {
+    const { provisionClone } = require('./provision-clone');
+    await provisionClone(source, targetClient.db(), session, directory, options, log);
+  }
   // Only inserts, with preflight conflict detection, then exact record verification.
   return runMigration(source, targetClient.db(), options, log);
 }

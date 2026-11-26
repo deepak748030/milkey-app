@@ -1,13 +1,13 @@
 # आसान backup और transfer — सिर्फ दो MongoDB URIs
 
-`easy-transfer.js` पहले दोनों databases की local raw-BSON copies बनाती है, फिर पुरानी copy से clone में **सिर्फ नए records insert** करती है। यह `server` या `server-clone` का application code नहीं बदलती। पुराने server पर कोई database write नहीं करती; clone पर कोई update, replace, delete या drop नहीं करती।
+`easy-transfer.js` पहले दोनों databases की local raw-BSON copies बनाती है। Transfer के समय शामिल source collections में से जो clone में missing हों, उन्हें **clone models के indexes के साथ बनाती है**, फिर सिर्फ नए records insert करती है। यह `server` या `server-clone` का application code नहीं बदलती। पुराने server पर कोई database write नहीं करती; clone के किसी मौजूद collection/index को नहीं बदलती और कोई record update, replace, delete या drop नहीं करती।
 
 ## शुरू करने से पहले
 
 - यह नया तरीका अभी **सिर्फ simulated tests** से जाँचा गया है, वास्तविक MongoDB Atlas पर नहीं। पहले disposable/test databases पर backup, restore और transfer जाँचें। Production के लिए दोनों databases के स्वतंत्र, restore-tested backups ज़रूरी हैं। Script अपने local backups को original database के हर record से byte-for-byte मिलाती है, लेकिन अलग database में restore test अपने आप नहीं करती। केवल record comparison से recovery की गारंटी नहीं है।
 - Backup लेते समय **दोनों** databases की सभी writes, admin jobs, triggers और auto-expiry बंद हों; clone बंद रखें जब तक transfer और जाँच पूरे न हों। आप कहते हैं कि अभी data नहीं आ रहा: verify करें कि update/delete और background writes भी नहीं हो रहीं। Script यह lock खुद लागू नहीं कर सकती। TTL indexes मिलने पर script रुकती है; उन्हें हटाकर safety check bypass न करें।
 - URI में database नाम लिखा हो तो वही चुना जाएगा; नाम नहीं हो तो MongoDB driver का default **`test`** चुनेगा, जैसा इन servers के code में है। Script चुने हुए host, database और old-server collections की counts दिखाकर confirmation लेती है। अगर वे सही नहीं हैं तो `no` लिखकर रुकें। URI अकेले यह साबित नहीं कर सकता कि सही database चुना गया है।
-- Original और clone अलग MongoDB replica-set deployments होने चाहिए। अगर उनकी identity सुरक्षित ढंग से अलग नहीं की जा सकती तो script रुकेगी। MongoDB users को आवश्यक read / list-collections / list-indexes और clone के लिए insert permissions चाहिए। Clone collections और उनके सही indexes पहले से होने चाहिए; missing collection, unknown source collection, TTL, view, capped/time-series data, या existing Collection section data मिलने पर script रुकेगी। कोई drop या index alteration नहीं होगा।
+- Original और clone अलग MongoDB replica-set deployments होने चाहिए। अगर उनकी identity सुरक्षित ढंग से अलग नहीं की जा सकती तो script रुकेगी। MongoDB users को read / list-collections / list-indexes और clone पर create-collection, create-index और insert permissions चाहिए। Included source collections में से जो clone पर नहीं हैं वे clone models से बनेंगी; `admins` और Collection section की excluded collections नहीं बनाई जाएँगी। पहले से मौजूद collections के clone-model indexes missing/incompatible हों तो script उन्हें बदलने के बजाय रुकती है। Unknown source collection, TTL, view, capped/time-series data, या existing Collection section data मिलने पर भी script रुकेगी। कोई drop या existing index alteration नहीं होगा।
 - Backup folder में पूरी customer information है। पर्याप्त space रखें; folder computer पर निजी और access-controlled रखें। Windows पर folder ACL जाँचें। Backup files GitHub/chat पर न भेजें। URI prompt hidden है; URI command में या chat में न लिखें। पहले से chat/repository में दिख चुके Atlas passwords तुरंत rotate करें।
 
 ## चलाना (Windows PowerShell)
@@ -39,6 +39,10 @@ node scripts/easy-transfer.js
 ```
 
 पहले दिखाया **उसी backup folder** का path और वही clone URI डालें। Script पुराने source backup और clone backup की checksums तथा clone की पहचान जाँचती है; source का नया data नहीं उठाती। Clone writes बंद रहें। Identical records skip होंगे, conflicts पर script रुकेगी। Backup बनाने के दौरान error आया हो और `session.json` न हो तो वह incomplete है; नया backup शुरू करें। Partial source या target backup पर भरोसा न करें।
+
+Collection/index creation और inserts atomic नहीं हैं: permission, network या unique-index error पर कुछ खाली collections/indexes या कुछ records पहले ही बन सकते हैं। `provisioning.json` उसी backup folder में रखें; उसे न बदलें और एक समय में सिर्फ **एक** transfer चलाएँ। सुरक्षित ढंग से पहचाने जा सकने वाले अधूरे index builds और समान inserted records उसी session से resume होते हैं। अगर collection creation का जवाब खो गया या collection की पहचान बदल गई, script अपने-आप उसे अपनाने के बजाय manual review के लिए रुकेगी; data delete न करें और journal न बदलें। Duplicate values होने पर clone का unique index insert रोक सकता है।
+
+Script सिर्फ snapshot में उपस्थित **included** collections बनाती है, सभी clone-only या excluded model collections नहीं। App द्वारा बाद में इस्तेमाल होने वाली अन्य collections इस transfer से नहीं बनतीं।
 
 ## Backup format और limits
 
