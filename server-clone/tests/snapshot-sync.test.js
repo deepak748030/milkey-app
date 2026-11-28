@@ -53,7 +53,7 @@ const setup = () => {
 };
 
 test('exclusions cover the entire agreed Collection section', () => {
-  assert.deepEqual([...EXCLUDED].sort(),['advances','collectionmobilereservations','farmers','milkcollections','milkratesettings','payments','purchasefarmers','ratecharts','ratechartsettings'].sort());
+  assert.deepEqual([...EXCLUDED].sort(),['advances','collectionmobilereservations','collectioncodereservations','farmers','milkcollections','milkratesettings','payments','purchasefarmers','ratecharts','ratechartsettings'].sort());
   assert.equal(EXCLUDED.has('printsettings'),false);
 });
 
@@ -120,6 +120,16 @@ test('admin collection is not copied, need not exist on clone, and existing clon
       assert.equal(target.cols.admins.inserts,0);
     } else assert.equal(target.cols.admins,undefined);
   }
+});
+
+test('derived selling reservations stay on their own deployment and are never copied', async () => {
+  const {source,target}=setup();
+  source.cols.sellingmobilereservations=new FakeCollection('sellingmobilereservations',[sourceRecord(40)]);
+  target.cols.sellingmobilereservations=new FakeCollection('sellingmobilereservations',[sourceRecord(41)]);
+  const before=[...target.cols.sellingmobilereservations.docs.values()].map(x=>x.toString('hex'));
+  await runMigration(source,target,opts({mode:'apply'}),quiet);
+  assert.deepEqual([...target.cols.sellingmobilereservations.docs.values()].map(x=>x.toString('hex')),before);
+  assert.equal(target.cols.sellingmobilereservations.inserts,0);
 });
 
 test('excluding admins never hides other missing target collections', async () => {

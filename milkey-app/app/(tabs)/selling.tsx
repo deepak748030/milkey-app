@@ -6,7 +6,7 @@ import { TextInput } from '@/components/ui/HapticTextInput';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from '@/hooks/useTranslation';
-import { Calendar as CalendarIcon, Search, Trash2, FileText, Printer, Edit2, DollarSign, User, Download, Check, Plus, X, Zap, Power, Users, UserPlus } from 'lucide-react-native';
+import { Calendar as CalendarIcon, Search, Trash2, FileText, Printer, Edit2, DollarSign, User, Download, Check, Plus, X, Zap, Users, UserPlus } from 'lucide-react-native';
 import AmountFilterIcon from '@/components/AmountFilterIcon';
 import TopBar from '@/components/TopBar';
 import ScreenDim from '@/components/ui/ScreenDim';
@@ -34,6 +34,8 @@ import { useFocusEffect } from 'expo-router';
 import { brandedHeaderHtml, brandedFooterHtml, brandedHeader, brandedFooter, twoCol, threeCol, line as fmtLine, left as fmtLeft, center as fmtCenter, feed } from '@/lib/printFormat';
 import { sellingBalanceReportRow } from '@/lib/sellingBalanceReportPrint';
 import { getThermalSlipLabels } from '@/lib/printTranslations';
+import { ListStatus, StatusCounts, StatusFilter } from '@/components/common/StatusFilter';
+import { StatusAction } from '@/components/common/StatusAction';
 
 type TabType = SellingTab;
 
@@ -229,6 +231,12 @@ export default function SellingScreen() {
     const [customerPage, setCustomerPage] = useState(1);
     const [customerHasMore, setCustomerHasMore] = useState(true);
     const [customerLoadingMore, setCustomerLoadingMore] = useState(false);
+    const [customerRows, setCustomerRows] = useState<Member[]>([]);
+    const [customerStatus, setCustomerStatus] = useState<ListStatus>('all');
+    const [customerStatusCounts, setCustomerStatusCounts] = useState<StatusCounts | null>(null);
+    const [customerRefresh, setCustomerRefresh] = useState(0);
+    const customerListRequest = useRef(0);
+    const debouncedMemberTabSearch = useDebounce(memberTabSearch, 400);
 
     // Modal state
     const [alertVisible, setAlertVisible] = useState(false);
@@ -244,11 +252,11 @@ export default function SellingScreen() {
     const [editMilkAmount, setEditMilkAmount] = useState('');
     const [updatingPayment, setUpdatingPayment] = useState(false);
 
-    const showAlert = (title: string, message: string) => {
+    const showAlert = useCallback((title: string, message: string) => {
         setAlertTitle(title);
         setAlertMessage(message);
         setAlertVisible(true);
-    };
+    }, []);
 
     const showConfirm = (title: string, message: string, onConfirm: () => void) => {
         setConfirmData({ title, message, onConfirm });
@@ -379,8 +387,7 @@ export default function SellingScreen() {
             if (membersRes.success) {
                 const data = membersRes.response?.data || [];
                 setMembers(data);
-                setCustomerPage(1);
-                setCustomerHasMore(data.length >= 10);
+                setCustomerRefresh(value => value + 1);
             }
             if (entriesRes.success) {
                 setRecentEntries(entriesRes.response?.data || []);
@@ -2790,43 +2797,35 @@ export default function SellingScreen() {
         );
     };
 
-    // Search customers with server-side search (10-10 pagination)
-    const handleMemberTabSearch = useCallback(async (searchText: string) => {
-        setMemberTabSearch(searchText);
-        setMemberSearchLoading(true);
+    // Customer list has independent server-side search, counts and pagination.
+    const loadCustomerPage = useCallback(async (page: number) => {
+        const request = ++customerListRequest.current;
+        if (page === 1) setMemberSearchLoading(true); else setCustomerLoadingMore(true);
         try {
-            const res = await membersApi.getAll({ search: searchText.trim() || undefined, includeInactive: true, limit: 10, page: 1 });
+            const res = await membersApi.getAll({ search: debouncedMemberTabSearch.trim() || undefined, includeInactive: true, status: customerStatus, limit: 10, page });
+            if (request !== customerListRequest.current) return;
             if (res.success) {
                 const data = res.response?.data || [];
-                setMembers(data);
-                setCustomerPage(1);
-                setCustomerHasMore(data.length >= 10);
-            }
+                if (page === 1) setCustomerRows(data); else setCustomerRows(prev => [...prev, ...data]);
+                setCustomerPage(page);
+                setCustomerStatusCounts(res.response?.statusCounts ?? null);
+                setCustomerHasMore(res.response?.pages !== undefined ? page < res.response.pages : data.length >= 10);
+            } else { setCustomerStatusCounts(null); showAlert('Error', res.message || 'Failed to load customers'); }
         } catch (error) {
-            console.error('Customer search error:', error);
+            if (request === customerListRequest.current) setCustomerStatusCounts(null);
+            console.error('Customer list error:', error);
         } finally {
-            setMemberSearchLoading(false);
+            if (request === customerListRequest.current) { setMemberSearchLoading(false); setCustomerLoadingMore(false); }
         }
-    }, []);
+    }, [debouncedMemberTabSearch, customerStatus, showAlert]);
 
-    // Load more customers (10-10 pagination)
-    const handleLoadMoreCustomers = async () => {
-        if (customerLoadingMore || !customerHasMore) return;
-        setCustomerLoadingMore(true);
-        try {
-            const nextPage = customerPage + 1;
-            const res = await membersApi.getAll({ search: memberTabSearch.trim() || undefined, includeInactive: true, limit: 10, page: nextPage });
-            if (res.success) {
-                const newData = res.response?.data || [];
-                setMembers(prev => [...prev, ...newData]);
-                setCustomerPage(nextPage);
-                setCustomerHasMore(newData.length >= 10);
-            }
-        } catch (error) {
-            console.error('Load more customers error:', error);
-        } finally {
-            setCustomerLoadingMore(false);
-        }
+    useEffect(() => {
+        if (activeTab === 'Customer') void loadCustomerPage(1);
+        return () => { ++customerListRequest.current; };
+    }, [activeTab, loadCustomerPage, customerRefresh]);
+
+    const handleLoadMoreCustomers = () => {
+        if (!customerLoadingMore && !memberSearchLoading && customerHasMore) void loadCustomerPage(customerPage + 1);
     };
 
     const renderMemberTab = () => (
@@ -2839,7 +2838,7 @@ export default function SellingScreen() {
                         placeholder="Search customers..."
                         placeholderTextColor={colors.mutedForeground}
                         value={memberTabSearch}
-                        onChangeText={handleMemberTabSearch}
+                        onChangeText={setMemberTabSearch}
                     />
                     {memberSearchLoading && (
                         <ActivityIndicator size="small" color={colors.primary} />
@@ -2867,14 +2866,16 @@ export default function SellingScreen() {
                 </View>
             </View>
 
-            <Text style={[styles.sectionTitle, { marginTop: 4, fontSize: 13 }]}>Customers List ({members.filter(m => m.isActive !== false).length} active, {members.filter(m => m.isActive === false).length} inactive)</Text>
+            <Text style={[styles.sectionTitle, { marginTop: 4, fontSize: 13 }]}>Customers List{memberTabSearch.trim() ? ' (search results)' : ''}</Text>
+            <StatusFilter value={customerStatus} counts={customerStatusCounts} onChange={setCustomerStatus}
+                primary={colors.primary} text={colors.foreground} muted={colors.mutedForeground} />
 
-            {members.length === 0 ? (
-                memberTabSearch?.trim() ? (
+            {memberSearchLoading ? <ActivityIndicator color={colors.primary} /> : customerRows.length === 0 ? (
+                (memberTabSearch?.trim() || customerStatus !== 'all') ? (
                     <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 40, gap: 10 }}>
                         <Search size={36} color={colors.mutedForeground} opacity={0.4} />
                         <Text style={{ fontSize: 15, fontWeight: '600', color: colors.mutedForeground }}>No customers found</Text>
-                        <Text style={{ fontSize: 12, color: colors.mutedForeground }}>No results for “{memberTabSearch.trim()}”</Text>
+                        <Text style={{ fontSize: 12, color: colors.mutedForeground }}>{memberTabSearch.trim() ? `No results for “${memberTabSearch.trim()}”` : `No ${customerStatus} customers`}</Text>
                     </View>
                 ) : (
                     <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 72, paddingHorizontal: 24, gap: 18, minHeight: 420 }}>
@@ -2887,7 +2888,7 @@ export default function SellingScreen() {
                         </View>
                         <Pressable
                             onPress={() => { clearMemberForm(); setShowMemberModal(true); }}
-                            style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#2563EB', paddingHorizontal: 28, paddingVertical: 14, borderRadius: 28, marginTop: 4, shadowColor: '#2563EB', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 3 }}
+                            style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.primary, paddingHorizontal: 28, paddingVertical: 14, borderRadius: 28, marginTop: 4, shadowColor: colors.primary, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 3 }}
                         >
                             <UserPlus size={18} color="#fff" />
                             <Text style={{ color: '#fff', fontSize: 15, fontWeight: '700' }}>Add Customer</Text>
@@ -2903,10 +2904,10 @@ export default function SellingScreen() {
                         <Text style={[styles.tableHeaderCell, { flex: 0.65 }]}>Bulk Entry</Text>
                         <Text style={[styles.tableHeaderCell, { flex: 0.6 }]}>Actions</Text>
                     </View>
-                    {members.map((item) => {
+                    {customerRows.map((item) => {
                         const isInactive = item.isActive === false;
                         return (
-                            <View key={item._id} style={[styles.tableRow, isInactive && { opacity: 0.45 }]}>
+                            <View key={item._id} style={[styles.tableRow, isInactive && { opacity: 0.75 }]}>
                                 <Text style={[styles.tableCell, { flex: 0.6 }]}>₹{item.ratePerLiter}</Text>
                                 <View style={{ flex: 1.2, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
                                     <Text style={[styles.tableCell]}>{item.name}</Text>
@@ -2926,15 +2927,9 @@ export default function SellingScreen() {
                                     <Pressable style={styles.editBtn} onPress={() => handleEditMember(item)}>
                                         <Edit2 size={12} color={colors.primary} />
                                     </Pressable>
-                                    {!isInactive ? (
-                                        <Pressable style={styles.deleteBtn} onPress={() => handleDeleteMember(item._id)}>
-                                            <Trash2 size={12} color={colors.destructive} />
-                                        </Pressable>
-                                    ) : (
-                                        <Pressable style={[styles.editBtn, { backgroundColor: colors.primary + '15', borderWidth: 1, borderColor: colors.primary + '30' }]} onPress={() => handleRestoreMember(item._id)}>
-                                            <Power size={12} color={colors.primary} />
-                                        </Pressable>
-                                    )}
+                                    <StatusAction isActive={!isInactive} label={`Customer ${item.name}`}
+                                        primary={colors.primary} muted={colors.mutedForeground} style={styles.editBtn}
+                                        onPress={() => isInactive ? handleRestoreMember(item._id) : handleDeleteMember(item._id)} />
                                 </View>
                             </View>
                         );

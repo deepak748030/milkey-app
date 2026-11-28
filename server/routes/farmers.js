@@ -6,7 +6,7 @@ const { requireSubscription } = require('../middleware/subscription');
 
 const escapeRegExp = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const normalizeCode = (code) => String(code || '').trim().toUpperCase();
-const codeRegex = (code) => new RegExp(`^${escapeRegExp(normalizeCode(code))}$`, 'i');
+const codeRegex = (code) => new RegExp(`^\\s*${escapeRegExp(normalizeCode(code))}\\s*$`, 'i');
 
 // GET /api/farmers - Get all farmers for current user (optionally filter by type and search)
 // FIX: numeric code sorting and includeInactive handling to prevent blank gaps
@@ -125,7 +125,7 @@ router.get('/code/:code', auth, async (req, res) => {
 });
 
 // POST /api/farmers (requires register subscription)
-// FIX: allow reuse of soft-deleted codes by restoring inactive farmer (prevents gaps like 179 missing)
+// Existing codes remain reserved even for inactive farmers.
 router.post('/', auth, requireSubscription('register'), async (req, res) => {
     try {
         const { code, name, mobile, address, type = 'farmer' } = req.body;
@@ -147,25 +147,9 @@ router.post('/', auth, requireSubscription('register'), async (req, res) => {
             type: validType
         });
 
-        if (existingFarmer) {
-            if (existingFarmer.isActive === false) {
-                // Restore soft-deleted farmer
-                existingFarmer.name = String(name).trim();
-                existingFarmer.mobile = String(mobile).trim();
-                existingFarmer.address = address?.trim() || '';
-                existingFarmer.isActive = true;
-                await existingFarmer.save();
-                return res.status(200).json({
-                    success: true,
-                    message: `${validType === 'member' ? 'Member' : 'Farmer'} restored successfully`,
-                    response: existingFarmer
-                });
-            }
-            return res.status(400).json({
-                success: false,
-                message: `${validType === 'member' ? 'Member' : 'Farmer'} with this code already exists`
-            });
-        }
+        if (existingFarmer) return res.status(409).json({ success: false, message: existingFarmer.isActive === false
+            ? 'Farmer code already belongs to an inactive farmer. Restore that farmer instead.'
+            : 'Farmer with this code already exists.' });
 
         const farmer = await Farmer.create({
             code: normalizedCode,

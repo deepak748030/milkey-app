@@ -1,6 +1,9 @@
 const express = require('express');
 const router = express.Router();
 const Member = require('../models/Member');
+const mongoose = require('mongoose');
+const { normalizeSellingMobile } = require('../lib/selling-mobile');
+const { claimMobile, changeSellingMobile, inSellingTransaction, phoneConflict, invalidPhone } = require('../lib/selling-mobile-guard');
 const SellingEntry = require('../models/SellingEntry');
 const MemberPayment = require('../models/MemberPayment');
 const auth = require('../middleware/auth');
@@ -135,13 +138,11 @@ router.get('/balance-report', auth, async (req, res) => {
 // GET /api/members - Get all members for current user
 router.get('/', auth, async (req, res) => {
     try {
-        const { search, includeInactive } = req.query;
+        const { search, includeInactive, limit, page, status } = req.query;
         const query = { owner: req.userId };
-
-        // Only filter active unless includeInactive is requested
-        if (includeInactive !== 'true') {
-            query.isActive = true;
-        }
+        if (status === 'active') query.isActive = { $ne: false };
+        else if (status === 'inactive') query.isActive = false;
+        else if (includeInactive !== 'true') query.isActive = true;
 
         if (search) {
             // Search by both name and mobile number
@@ -151,17 +152,20 @@ router.get('/', auth, async (req, res) => {
             ];
         }
 
-        const members = await Member.find(query)
-            .sort({ isActive: -1, name: 1 })
-            .lean();
-
-        res.json({
-            success: true,
-            response: {
-                data: members,
-                count: members.length
-            }
-        });
+        const limitNum = parseInt(limit) ? Math.min(100, Math.max(1, parseInt(limit))) : 0;
+        const pageNum = Math.max(1, parseInt(page) || 1);
+        let findQuery = Member.find(query).sort({ isActive: -1, name: 1 }).lean();
+        if (limitNum) findQuery = findQuery.skip((pageNum - 1) * limitNum).limit(limitNum);
+        const baseQuery = { ...query }; delete baseQuery.isActive;
+        const [members, total, active, inactive] = await Promise.all([
+            findQuery, Member.countDocuments(query),
+            Member.countDocuments({ ...baseQuery, isActive: { $ne: false } }),
+            Member.countDocuments({ ...baseQuery, isActive: false })
+        ]);
+        res.json({ success: true, response: {
+            data: members, count: members.length, total, statusCounts: { active, inactive },
+            page: pageNum, pages: limitNum ? Math.ceil(total / limitNum) : 1
+        } });
     } catch (error) {
         console.error('Get members error:', error);
         res.status(500).json({
@@ -220,16 +224,24 @@ router.post('/', auth, requireSubscription('selling'), async (req, res) => {
             });
         }
 
-        const member = await Member.create({
-            name: String(name).trim(),
-            mobile: String(mobile).trim(),
-            address: address?.trim() || '',
-            ratePerLiter: parseFloat(ratePerLiter) || 50,
-            dailyAutoEntry: !!dailyAutoEntry,
-            defaultMorningQuantity: Math.max(0, parseFloat(defaultMorningQuantity) || 0),
-            defaultEveningQuantity: Math.max(0, parseFloat(defaultEveningQuantity) || 0),
-            defaultNotes: defaultNotes?.trim() || '',
-            owner: req.userId
+        const normalizedMobile = normalizeSellingMobile(mobile);
+        if (!normalizedMobile) throw invalidPhone();
+        const member = await inSellingTransaction(async session => {
+            const memberId = new mongoose.Types.ObjectId();
+            await claimMobile(req.userId, memberId, normalizedMobile, session);
+            const [created] = await Member.create([{
+                _id: memberId,
+                name: String(name).trim(),
+                mobile: String(mobile).trim(),
+                address: address?.trim() || '',
+                ratePerLiter: parseFloat(ratePerLiter) || 50,
+                dailyAutoEntry: !!dailyAutoEntry,
+                defaultMorningQuantity: Math.max(0, parseFloat(defaultMorningQuantity) || 0),
+                defaultEveningQuantity: Math.max(0, parseFloat(defaultEveningQuantity) || 0),
+                defaultNotes: defaultNotes?.trim() || '',
+                owner: req.userId
+            }], { session });
+            return created;
         });
 
         // Non-blocking WhatsApp welcome to the new member (dedup-safe)
@@ -248,10 +260,11 @@ router.post('/', auth, requireSubscription('selling'), async (req, res) => {
             response: member
         });
     } catch (error) {
-        console.error('Create member error:', error);
-        res.status(500).json({
+        if (error.code === 11000) error = phoneConflict();
+        if (!error.status) console.error('Create member error:', error);
+        res.status(error.status || 500).json({
             success: false,
-            message: 'Failed to add member'
+            message: error.status ? error.message : 'Failed to add member safely. Please try again.'
         });
     }
 });
@@ -271,17 +284,20 @@ router.put('/:id', auth, requireSubscription('selling'), async (req, res) => {
         if (defaultEveningQuantity !== undefined) updateData.defaultEveningQuantity = Math.max(0, parseFloat(defaultEveningQuantity) || 0);
         if (defaultNotes !== undefined) updateData.defaultNotes = String(defaultNotes || '').trim();
 
-        const member = await Member.findOneAndUpdate(
-            { _id: req.params.id, owner: req.userId },
-            updateData,
-            { new: true }
-        );
+        const member = await inSellingTransaction(async session => {
+            const current = await Member.findOne({ _id: req.params.id, owner: req.userId }).session(session).lean();
+            if (!current) return null;
+
+            if (mobile !== undefined) {
+                updateData.mobile = await changeSellingMobile(req.userId, current, mobile, session);
+            }
+            return Member.findOneAndUpdate(
+                { _id: current._id, owner: req.userId }, updateData, { new: true, session }
+            );
+        });
 
         if (!member) {
-            return res.status(404).json({
-                success: false,
-                message: 'Member not found'
-            });
+            return res.status(404).json({ success: false, message: 'Member not found' });
         }
 
         res.json({
@@ -290,10 +306,11 @@ router.put('/:id', auth, requireSubscription('selling'), async (req, res) => {
             response: member
         });
     } catch (error) {
-        console.error('Update member error:', error);
-        res.status(500).json({
+        if (error.code === 11000) error = phoneConflict();
+        if (!error.status) console.error('Update member error:', error);
+        res.status(error.status || 500).json({
             success: false,
-            message: 'Failed to update member'
+            message: error.status ? error.message : 'Failed to update member safely. Please try again.'
         });
     }
 });
@@ -325,6 +342,14 @@ router.delete('/:id', auth, requireSubscription('selling'), async (req, res) => 
             message: 'Failed to delete member'
         });
     }
+});
+
+router.put('/:id/restore', auth, requireSubscription('selling'), async (req, res) => {
+    try {
+        const member = await Member.findOneAndUpdate({ _id: req.params.id, owner: req.userId }, { isActive: true }, { new: true });
+        if (!member) return res.status(404).json({ success: false, message: 'Customer not found' });
+        res.json({ success: true, message: 'Customer restored successfully', response: member });
+    } catch (error) { res.status(500).json({ success: false, message: 'Failed to restore customer' }); }
 });
 
 module.exports = router;

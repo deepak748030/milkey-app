@@ -2,12 +2,12 @@ const express = require('express');
 const router = express.Router();
 const Farmer = require('../models/Farmer');
 const mongoose = require('mongoose');
-const { inCollectionTransaction, changeMobile } = require('../lib/collection-mobile');
+const { inCollectionTransaction, changeMobile, claimCode, changeCode } = require('../lib/collection-mobile');
 const auth = require('../middleware/auth');
 const { requireSubscription } = require('../middleware/subscription');
 const escapeRegExp = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const normalizeCode = (code) => String(code || '').trim().toUpperCase();
-const codeRegex = (code) => new RegExp(`^${escapeRegExp(normalizeCode(code))}$`, 'i');
+const codeRegex = (code) => new RegExp(`^\\s*${escapeRegExp(normalizeCode(code))}\\s*$`, 'i');
 router.get('/', auth, async (req, res) => {
     try {
         const { search, includeInactive, page = 1, limit } = req.query;
@@ -81,16 +81,11 @@ router.post('/', auth, requireSubscription('register'), async (req, res) => {
         if (!normalizedCode || !name) return res.status(400).json({ success: false, message: 'Code and name are required' });
         const result = await inCollectionTransaction(async session => {
             const existingFarmer = await Farmer.findOne({ code: codeRegex(normalizedCode), owner: req.userId }).session(session);
-            if (existingFarmer) {
-                if (existingFarmer.isActive === false) {
-                    await changeMobile({ owner: req.userId, farmerId: existingFarmer._id, code: existingFarmer.code, previous: existingFarmer.mobile, next: mobile ? String(mobile).trim() : existingFarmer.mobile, session });
-                    existingFarmer.name = String(name).trim(); existingFarmer.mobile = mobile ? String(mobile).trim() : existingFarmer.mobile; existingFarmer.address = address?.trim() || ''; existingFarmer.type = 'unified'; existingFarmer.isActive = true;
-                    if (cowEnabled !== undefined) existingFarmer.cowEnabled = cowEnabled; if (buffaloEnabled !== undefined) existingFarmer.buffaloEnabled = buffaloEnabled; if (defaultMilk) existingFarmer.defaultMilk = defaultMilk; if (priceBasis) existingFarmer.priceBasis = priceBasis; if (cowRate !== undefined) existingFarmer.cowRate = parseFloat(cowRate) || 0; if (buffaloRate !== undefined) existingFarmer.buffaloRate = parseFloat(buffaloRate) || 0; if (cowFat !== undefined) existingFarmer.cowFat = parseFloat(cowFat) || 0; if (buffaloFat !== undefined) existingFarmer.buffaloFat = parseFloat(buffaloFat) || 0; if (cowSnf !== undefined) existingFarmer.cowSnf = parseFloat(cowSnf) || 0; if (buffaloSnf !== undefined) existingFarmer.buffaloSnf = parseFloat(buffaloSnf) || 0; if (alertMethod) existingFarmer.alertMethod = alertMethod; if (printEntrySlip) existingFarmer.printEntrySlip = printEntrySlip; const _showRate = showRateSetting !== undefined ? !!showRateSetting : (showRateChart !== undefined ? !!showRateChart : undefined); if (_showRate !== undefined) { existingFarmer.showRateChart = _showRate; existingFarmer.showRateSetting = _showRate; }
-                    await existingFarmer.save({ session }); return { status: 200, message: 'Farmer restored successfully', farmer: existingFarmer };
-                }
-                throw Object.assign(new Error('Farmer with this code already exists'), { status: 400 });
-            }
+            if (existingFarmer) throw Object.assign(new Error(existingFarmer.isActive === false
+                ? 'Farmer code already belongs to an inactive farmer. Restore that farmer instead.'
+                : 'Farmer with this code already exists.'), { status: 409 });
             const farmerId = new mongoose.Types.ObjectId();
+            await claimCode({ owner: req.userId, farmerId, code: normalizedCode, session });
             await changeMobile({ owner: req.userId, farmerId, code: normalizedCode, next: mobile, isNew: true, session });
             const [farmer] = await Farmer.create([{ _id: farmerId, code: normalizedCode, name: String(name).trim(), mobile: mobile ? String(mobile).trim() : '', address: address?.trim() || '', owner: req.userId, type: 'unified', cowEnabled: cowEnabled !== undefined ? cowEnabled : true, buffaloEnabled: buffaloEnabled !== undefined ? buffaloEnabled : true, defaultMilk: defaultMilk || 'buffalo', priceBasis: priceBasis || 'rate', cowRate: parseFloat(cowRate) || 0, buffaloRate: parseFloat(buffaloRate) || 0, cowFat: parseFloat(cowFat) || 0, buffaloFat: parseFloat(buffaloFat) || 0, cowSnf: parseFloat(cowSnf) || 0, buffaloSnf: parseFloat(buffaloSnf) || 0, alertMethod: alertMethod || 'none', printEntrySlip: printEntrySlip || 'default', showRateChart: (showRateSetting !== undefined ? !!showRateSetting : !!showRateChart), showRateSetting: (showRateSetting !== undefined ? !!showRateSetting : !!showRateChart) }], { session });
             return { status: 201, message: 'Farmer added successfully', farmer };
@@ -103,7 +98,7 @@ router.put('/:id', auth, requireSubscription('register'), async (req, res) => {
         const { code, name, mobile, address, cowEnabled, buffaloEnabled, defaultMilk, priceBasis, cowRate, buffaloRate, cowFat, buffaloFat, cowSnf, buffaloSnf, alertMethod, printEntrySlip, showRateChart, showRateSetting } = req.body;
         const farmer = await inCollectionTransaction(async session => {
             const existingFarmer = await Farmer.findOne({ _id: req.params.id, owner: req.userId }).session(session); if (!existingFarmer) return null;
-            if (code && normalizeCode(code) !== normalizeCode(existingFarmer.code)) { const duplicateCode = await Farmer.findOne({ code: codeRegex(code), owner: req.userId, _id: { $ne: req.params.id } }).session(session); if (duplicateCode) throw Object.assign(new Error('Farmer with this code already exists'), { status: 400 }); }
+            if (code && normalizeCode(code) !== normalizeCode(existingFarmer.code)) await changeCode({ owner: req.userId, farmerId: existingFarmer._id, previous: existingFarmer.code, next: code, session });
             if (mobile !== undefined) await changeMobile({ owner: req.userId, farmerId: existingFarmer._id, code: existingFarmer.code, previous: existingFarmer.mobile, next: mobile, session });
             const updateData = {}; if (code) updateData.code = normalizeCode(code); if (name !== undefined) updateData.name = name; if (mobile !== undefined) updateData.mobile = mobile; if (address !== undefined) updateData.address = address; if (cowEnabled !== undefined) updateData.cowEnabled = cowEnabled; if (buffaloEnabled !== undefined) updateData.buffaloEnabled = buffaloEnabled; if (defaultMilk !== undefined) updateData.defaultMilk = defaultMilk; if (priceBasis !== undefined) updateData.priceBasis = priceBasis; if (cowRate !== undefined) updateData.cowRate = parseFloat(cowRate) || 0; if (buffaloRate !== undefined) updateData.buffaloRate = parseFloat(buffaloRate) || 0; if (cowFat !== undefined) updateData.cowFat = parseFloat(cowFat) || 0; if (buffaloFat !== undefined) updateData.buffaloFat = parseFloat(buffaloFat) || 0; if (cowSnf !== undefined) updateData.cowSnf = parseFloat(cowSnf) || 0; if (buffaloSnf !== undefined) updateData.buffaloSnf = parseFloat(buffaloSnf) || 0; if (alertMethod !== undefined) updateData.alertMethod = alertMethod; if (printEntrySlip !== undefined) updateData.printEntrySlip = printEntrySlip; const _updRate = showRateSetting !== undefined ? !!showRateSetting : (showRateChart !== undefined ? !!showRateChart : undefined); if (_updRate !== undefined) { updateData.showRateChart = _updRate; updateData.showRateSetting = _updRate; }
             return Farmer.findOneAndUpdate({ _id: req.params.id, owner: req.userId }, updateData, { new: true, session });
@@ -123,6 +118,6 @@ router.put('/:id/restore', auth, requireSubscription('register'), async (req, re
     try { const farmer = await Farmer.findOneAndUpdate({ _id: req.params.id, owner: req.userId }, { isActive: true }, { new: true }); if (!farmer) return res.status(404).json({ success: false, message: 'Farmer not found' }); res.json({ success: true, message: 'Farmer restored successfully', response: farmer }); } catch (error) { res.status(500).json({ success: false, message: 'Failed to restore farmer' }); }
 });
 router.get('/check-code/:code', auth, async (req, res) => {
-    try { const existing = await Farmer.findOne({ code: codeRegex(req.params.code), owner: req.userId, isActive: true }); res.json({ success: true, response: { available: !existing } }); } catch (error) { res.status(500).json({ success: false, message: 'Failed to check code' }); }
+    try { const existing = await Farmer.findOne({ code: codeRegex(req.params.code), owner: req.userId }); res.json({ success: true, response: { available: !existing } }); } catch (error) { res.status(500).json({ success: false, message: 'Failed to check code' }); }
 });
 module.exports = router;

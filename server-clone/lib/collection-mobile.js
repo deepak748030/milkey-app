@@ -70,4 +70,32 @@ async function changeMobile({ owner, farmerId, code, previous, next, session, is
     }
 }
 
-module.exports = { inCollectionTransaction, changeMobile };
+// Serialize code claims using the reservation collection's built-in unique _id,
+// including deployments where Mongoose autoIndex is disabled. Inactive farmers
+// retain their code. Only a verified orphan reservation can be reclaimed.
+const codeKey = (owner, code) => `code:${String(owner)}:${String(code).trim().toUpperCase()}`;
+const codeConflict = () => Object.assign(new Error('Farmer code already exists. Restore the inactive farmer instead of creating another.'), { status: 409, code: 'FARMER_CODE_EXISTS' });
+async function claimCode({ owner, farmerId, code, session }) {
+    const normalized = String(code || '').trim().toUpperCase();
+    if (!normalized) throw Object.assign(new Error('Code is required'), { status: 400 });
+    const pattern = new RegExp(`^\\s*${escapeRegExp(normalized)}\\s*$`, 'i');
+    const id = codeKey(owner, normalized);
+    const reserved = await Reservation.findOne({ _id: id, owner }).session(session).lean();
+    if (reserved) {
+        const holder = await Farmer.findOne({ _id: reserved.farmer, owner, code: pattern }).session(session).lean();
+        if (holder) throw codeConflict();
+        await Reservation.deleteOne({ _id: id, owner, farmer: reserved.farmer }, { session });
+    }
+    try { await Reservation.create([{ _id: id, owner, farmer: farmerId }], { session }); }
+    catch (error) { if (error.code === 11000) throw codeConflict(); throw error; }
+    if (await Farmer.findOne({ owner, code: pattern, _id: { $ne: farmerId } }).session(session).lean()) throw codeConflict();
+}
+async function changeCode({ owner, farmerId, previous, next, session }) {
+    const oldCode = String(previous || '').trim().toUpperCase();
+    const newCode = String(next || '').trim().toUpperCase();
+    if (oldCode === newCode) return;
+    await claimCode({ owner, farmerId, code: newCode, session });
+    if (oldCode) await Reservation.deleteOne({ _id: codeKey(owner, oldCode), owner, farmer: farmerId }, { session });
+}
+
+module.exports = { inCollectionTransaction, changeMobile, claimCode, changeCode };

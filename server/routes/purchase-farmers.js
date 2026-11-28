@@ -1,12 +1,14 @@
 const express = require('express');
 const router = express.Router();
 const PurchaseFarmer = require('../models/PurchaseFarmer');
+const mongoose = require('mongoose');
+const { inCodeTransaction, claimCode } = require('../lib/collection-code');
 const auth = require('../middleware/auth');
 const { requireSubscription } = require('../middleware/subscription');
 
-const escapeRegExp = (str) => String(str).replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&');
+const escapeRegExp = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const normalizeCode = (code) => String(code || '').trim().toUpperCase();
-const codeRegex = (code) => new RegExp(`^${escapeRegExp(normalizeCode(code))}$`, 'i');
+const codeRegex = (code) => new RegExp(`^\\s*${escapeRegExp(normalizeCode(code))}\\s*$`, 'i');
 
 // GET /api/purchase-farmers
 router.get('/', auth, async (req, res) => {
@@ -15,7 +17,7 @@ router.get('/', auth, async (req, res) => {
         // App sends limit=100, but users have 164+ farmers. Old code respected client limit,
         // so codes >100 truncated. Force minimum 1000 on server to always return full list.
         // Admin route /api/admin/purchase-farmers is separate and keeps its own pagination.
-        const { search, page = 1, limit, includeInactive } = req.query;
+        const { search, page = 1, limit, includeInactive, status } = req.query;
         const parsedPage = Math.max(1, parseInt(page) || 1);
         const clientLimit = parseInt(limit) || 0;
         // Always return at least 1000, up to 5000, ignoring small client limits (100) that cause missing codes like 164
@@ -27,12 +29,9 @@ router.get('/', auth, async (req, res) => {
 
         const query = { owner: req.userId };
 
-        // By default only show active, but allow including inactive
-        if (includeInactive === 'true') {
-            // Show all farmers (active + inactive) - needed for C-Farmer tab to show On/Off
-        } else {
-            query.isActive = true;
-        }
+        if (status === 'active') query.isActive = { $ne: false };
+        else if (status === 'inactive') query.isActive = false;
+        else if (includeInactive !== 'true') query.isActive = true;
 
         if (search) {
             const trimmed = String(search).trim();
@@ -45,7 +44,11 @@ router.get('/', auth, async (req, res) => {
             }
         }
 
-        const total = await PurchaseFarmer.countDocuments(query);
+        const baseQuery = { ...query }; delete baseQuery.isActive;
+        const [total, active, inactive] = await Promise.all([
+            PurchaseFarmer.countDocuments(query), PurchaseFarmer.countDocuments({ ...baseQuery, isActive: { $ne: false } }),
+            PurchaseFarmer.countDocuments({ ...baseQuery, isActive: false })
+        ]);
         const farmers = await PurchaseFarmer.aggregate([
             { $match: query },
             {
@@ -71,6 +74,7 @@ router.get('/', auth, async (req, res) => {
             response: {
                 data: farmers,
                 count: total,
+                statusCounts: { active, inactive },
                 pagination: {
                     page: parsedPage,
                     limit: parsedLimit,
@@ -123,55 +127,36 @@ router.post('/', auth, requireSubscription('purchase'), async (req, res) => {
             return res.status(400).json({ success: false, message: 'Code and name are required' });
         }
 
-        const existing = await PurchaseFarmer.findOne({ code: codeRegex(normalizedCode), owner: req.userId });
-        if (existing) {
-            if (existing.isActive === false) {
-                existing.name = String(name).trim();
-                existing.mobile = mobile?.trim() || '';
-                existing.address = address?.trim() || '';
-                existing.cowEnabled = cowEnabled !== undefined ? cowEnabled : true;
-                existing.buffaloEnabled = buffaloEnabled !== undefined ? buffaloEnabled : true;
-                existing.defaultMilk = defaultMilk || 'buffalo';
-                existing.priceBasis = priceBasis || 'rate';
-                existing.cowRate = parseFloat(cowRate) || 0;
-                existing.buffaloRate = parseFloat(buffaloRate) || 0;
-                existing.cowFat = parseFloat(cowFat) || 0;
-                existing.buffaloFat = parseFloat(buffaloFat) || 0;
-                existing.cowSnf = parseFloat(cowSnf) || 0;
-                existing.buffaloSnf = parseFloat(buffaloSnf) || 0;
-                existing.alertMethod = alertMethod || 'none';
-                existing.printEntrySlip = printEntrySlip || 'default';
-                existing.showRateChart = showRateChart === true;
-                existing.isActive = true;
-                await existing.save();
-                return res.status(200).json({ success: true, message: 'Customer restored successfully', response: existing });
-            }
-            return res.status(400).json({ success: false, message: 'Customer with this code already exists' });
-        }
-
-        const farmer = await PurchaseFarmer.create({
-            code: normalizedCode,
-            name: String(name).trim(),
-            mobile: mobile?.trim() || '',
-            address: address?.trim() || '',
-            owner: req.userId,
-            cowEnabled: cowEnabled !== undefined ? cowEnabled : true,
-            buffaloEnabled: buffaloEnabled !== undefined ? buffaloEnabled : true,
-            defaultMilk: defaultMilk || 'buffalo',
-            priceBasis: priceBasis || 'rate',
-            cowRate: parseFloat(cowRate) || 0,
-            buffaloRate: parseFloat(buffaloRate) || 0,
-            cowFat: parseFloat(cowFat) || 0,
-            buffaloFat: parseFloat(buffaloFat) || 0,
-            cowSnf: parseFloat(cowSnf) || 0,
-            buffaloSnf: parseFloat(buffaloSnf) || 0,
-            alertMethod: alertMethod || 'none',
-            printEntrySlip: printEntrySlip || 'default',
-            showRateChart: showRateChart === true,
+        const farmer = await inCodeTransaction(async session => {
+            const farmerId = new mongoose.Types.ObjectId();
+            await claimCode(req.userId, farmerId, normalizedCode, session);
+            const [created] = await PurchaseFarmer.create([{
+                _id: farmerId,
+                code: normalizedCode,
+                name: String(name).trim(),
+                mobile: mobile?.trim() || '',
+                address: address?.trim() || '',
+                owner: req.userId,
+                cowEnabled: cowEnabled !== undefined ? cowEnabled : true,
+                buffaloEnabled: buffaloEnabled !== undefined ? buffaloEnabled : true,
+                defaultMilk: defaultMilk || 'buffalo',
+                priceBasis: priceBasis || 'rate',
+                cowRate: parseFloat(cowRate) || 0,
+                buffaloRate: parseFloat(buffaloRate) || 0,
+                cowFat: parseFloat(cowFat) || 0,
+                buffaloFat: parseFloat(buffaloFat) || 0,
+                cowSnf: parseFloat(cowSnf) || 0,
+                buffaloSnf: parseFloat(buffaloSnf) || 0,
+                alertMethod: alertMethod || 'none',
+                printEntrySlip: printEntrySlip || 'default',
+                showRateChart: showRateChart === true,
+            }], { session });
+            return created;
         });
 
         res.status(201).json({ success: true, message: 'Customer added successfully', response: farmer });
     } catch (error) {
+        if (error.status) return res.status(error.status).json({ success: false, message: error.message });
         console.error('Create purchase farmer error:', error);
         if (error.code === 11000) {
             return res.status(400).json({ success: false, message: 'Customer with this code already exists' });
@@ -239,8 +224,7 @@ router.get('/check-code/:code', auth, async (req, res) => {
     try {
         const existing = await PurchaseFarmer.findOne({
             code: codeRegex(req.params.code),
-            owner: req.userId,
-            isActive: true
+            owner: req.userId
         });
         res.json({ success: true, response: { available: !existing } });
     } catch (error) {
@@ -262,6 +246,14 @@ router.delete('/:id', auth, requireSubscription('purchase'), async (req, res) =>
         console.error('Delete purchase farmer error:', error);
         res.status(500).json({ success: false, message: 'Failed to delete customer' });
     }
+});
+
+router.put('/:id/restore', auth, requireSubscription('purchase'), async (req, res) => {
+    try {
+        const farmer = await PurchaseFarmer.findOneAndUpdate({ _id: req.params.id, owner: req.userId }, { isActive: true }, { new: true });
+        if (!farmer) return res.status(404).json({ success: false, message: 'Farmer not found' });
+        res.json({ success: true, message: 'Farmer restored successfully', response: farmer });
+    } catch (error) { res.status(500).json({ success: false, message: 'Failed to restore farmer' }); }
 });
 
 module.exports = router;

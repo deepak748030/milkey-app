@@ -60,7 +60,12 @@ function fixture(initial = [], legacy = [], options = {}) {
         await handlers[`${name} ${method} ${method === 'post' ? '/' : '/:id'}`]({ body, userId: owner, params: { id } }, res);
         return res;
     };
-    return { state, request };
+    const checkCode = async (name, code, owner = 'dairy1') => {
+        const res = { json(value) { this.body = value; return this; }, status() { return this; } };
+        await handlers[`${name} get /check-code/:code`]({ userId: owner, params: { code } }, res);
+        return res.body.response.available;
+    };
+    return { state, request, checkCode };
 }
 const row = (id, code, mobile, owner = 'dairy1', extra = {}) => ({ _id: id, code, mobile, owner, name: id, isActive: true, ...extra });
 
@@ -105,6 +110,44 @@ test('new reservations work across both collection endpoints and are moved or re
     assert.equal((await ctx.request('farmers', 'post', { code: '2', name: 'Two', mobile: '9876543210' })).statusCode, 201);
     assert.equal((await ctx.request('purchase-farmers', 'put', { mobile: '' }, 'dairy1', farmerId)).statusCode, 200);
     assert.equal((await ctx.request('farmers', 'post', { code: '3', name: 'Three', mobile: '9876543211' })).statusCode, 201);
+});
+
+test('active and inactive farmer codes remain reserved and are never silently restored', async () => {
+    for (const route of ['farmers', 'purchase-farmers']) {
+        for (const isActive of [true, false]) {
+            const ctx = fixture([row('a', 'AB1', '1111111111', 'dairy1', { isActive })]);
+            const before = JSON.stringify(ctx.state.farmers);
+            const res = await ctx.request(route, 'post', { code: ' ab1 ', name: 'Replacement', mobile: '2222222222' });
+            assert.equal(res.statusCode, 409);
+            assert.match(res.body.message, /code.*(already|inactive)/i);
+            assert.equal(JSON.stringify(ctx.state.farmers), before);
+            assert.equal(ctx.state.reservations.length, 0);
+            assert.equal((await ctx.request(route, 'post', { code: 'AB1', name: 'Different dairy', mobile: '2222222222' }, 'dairy2')).statusCode, 201);
+        }
+    }
+});
+
+test('code availability checks active and inactive farmers within the same dairy', async () => {
+    const ctx = fixture([row('a', ' A1 ', '', 'dairy1', { isActive: false }), row('b', 'B2', '', 'dairy1')]);
+    for (const route of ['farmers', 'purchase-farmers']) {
+        assert.equal(await ctx.checkCode(route, 'a1'), false);
+        assert.equal(await ctx.checkCode(route, 'b2'), false);
+        assert.equal(await ctx.checkCode(route, 'a1', 'dairy2'), true);
+        assert.equal(await ctx.checkCode(route, 'free'), true);
+    }
+});
+
+test('code reservations work across both APIs and move on code edit without autoIndex', async () => {
+    const ctx = fixture();
+    const first = await ctx.request('purchase-farmers', 'post', { code: ' a.1 ', name: 'First', mobile: '' });
+    assert.equal(first.statusCode, 201);
+    assert.equal((await ctx.request('farmers', 'post', { code: 'A.1', name: 'Duplicate', mobile: '' })).statusCode, 409);
+    assert.equal((await ctx.request('farmers', 'post', { code: 'AX1', name: 'Different', mobile: '' })).statusCode, 201);
+    const id = first.body.response._id;
+    assert.equal((await ctx.request('farmers', 'put', { code: 'B2' }, 'dairy1', id)).statusCode, 200);
+    assert.equal((await ctx.request('purchase-farmers', 'post', { code: 'a.1', name: 'Reused', mobile: '' })).statusCode, 201);
+    assert.equal((await ctx.request('farmers', 'post', { code: 'b2', name: 'Duplicate', mobile: '' })).statusCode, 409);
+    assert.equal(ctx.state.farmers.find(f => f._id === id).code, 'B2');
 });
 
 test('inactive restoration with changed number is checked before any fields change', async () => {

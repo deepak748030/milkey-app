@@ -9,11 +9,11 @@ const { MongoClient, BSON } = require('./mongoose-loader').mongo;
 // Print settings are shared with Selling and are intentionally not excluded.
 const EXCLUDED = new Set([
   'farmers', 'purchasefarmers', 'milkcollections', 'payments', 'advances',
-  'ratecharts', 'ratechartsettings', 'milkratesettings', 'collectionmobilereservations',
+  'ratecharts', 'ratechartsettings', 'milkratesettings', 'collectionmobilereservations', 'collectioncodereservations',
 ]);
-// Admin accounts are also excluded from the source copy, but unlike the
-// Collection section, existing admins on the clone must be left alone.
-const SOURCE_ONLY_EXCLUDED = new Set(['admins']);
+// Admin accounts and the source's derived selling-phone reservations are not
+// copied. Existing target records in these namespaces are left alone.
+const SOURCE_ONLY_EXCLUDED = new Set(['admins', 'sellingmobilereservations']);
 // Source model-backed namespaces. Unknown data is never silently skipped or
 // copied: stop so its meaning and target schema can be reviewed first.
 const INCLUDED = new Set([
