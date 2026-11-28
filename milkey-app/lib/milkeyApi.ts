@@ -470,14 +470,15 @@ export const farmersApi = {
 
 // Purchase Farmers API (for Purchase tab only)
 export const purchaseFarmersApi = {
-    getAll: async (params?: { search?: string; page?: number; limit?: number; includeInactive?: boolean }) => {
+    getAll: async (params?: { search?: string; page?: number; limit?: number; includeInactive?: boolean; status?: 'all' | 'active' | 'inactive' }) => {
         const queryParams = new URLSearchParams();
         if (params?.search) queryParams.append('search', params.search);
         if (params?.page) queryParams.append('page', params.page.toString());
         if (params?.limit) queryParams.append('limit', params.limit.toString());
         if (params?.includeInactive) queryParams.append('includeInactive', 'true');
+        if (params?.status && params.status !== 'all') queryParams.append('status', params.status);
         const query = queryParams.toString();
-        return apiRequest<{ data: PurchaseFarmer[]; count: number; pagination?: { page: number; limit: number; total: number; pages: number } }>(`/purchase-farmers${query ? `?${query}` : ''}`);
+        return apiRequest<{ data: PurchaseFarmer[]; count: number; statusCounts?: { active: number; inactive: number }; pagination?: { page: number; limit: number; total: number; pages: number } }>(`/purchase-farmers${query ? `?${query}` : ''}`);
     },
 
     getByCode: async (code: string) => {
@@ -1366,14 +1367,15 @@ export interface BalanceReportSummary {
 
 // Members API (for Selling tab)
 export const membersApi = {
-    getAll: async (params?: { search?: string; includeInactive?: boolean; limit?: number; page?: number }) => {
+    getAll: async (params?: { search?: string; includeInactive?: boolean; limit?: number; page?: number; status?: 'all' | 'active' | 'inactive' }) => {
         const queryParams = new URLSearchParams();
         if (params?.search) queryParams.append('search', params.search);
         if (params?.includeInactive) queryParams.append('includeInactive', 'true');
         if (params?.limit) queryParams.append('limit', String(params.limit));
         if (params?.page) queryParams.append('page', String(params.page));
+        if (params?.status && params.status !== 'all') queryParams.append('status', params.status);
         const query = queryParams.toString();
-        return apiRequest<{ data: Member[]; count: number; total: number; page: number; pages: number }>(`/members${query ? `?${query}` : ''}`);
+        return apiRequest<{ data: Member[]; count: number; total: number; page: number; pages: number; statusCounts?: { active: number; inactive: number } }>(`/members${query ? `?${query}` : ''}`);
     },
 
     getById: async (id: string) => {

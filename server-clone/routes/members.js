@@ -138,13 +138,11 @@ router.get('/balance-report', auth, async (req, res) => {
 // GET /api/members - Get all members for current user (10-10 pagination)
 router.get('/', auth, async (req, res) => {
     try {
-        const { search, includeInactive, limit, page } = req.query;
+        const { search, includeInactive, limit, page, status } = req.query;
         const query = { owner: req.userId };
-
-        // Only filter active unless includeInactive is requested
-        if (includeInactive !== 'true') {
-            query.isActive = true;
-        }
+        if (status === 'active') query.isActive = { $ne: false };
+        else if (status === 'inactive') query.isActive = false;
+        else if (includeInactive !== 'true') query.isActive = true;
 
         if (search) {
             // Search by both name and mobile number
@@ -162,9 +160,11 @@ router.get('/', auth, async (req, res) => {
             findQuery = findQuery.skip((pageNum - 1) * limitNum).limit(limitNum);
         }
 
-        const [members, total] = await Promise.all([
-            findQuery,
-            Member.countDocuments(query)
+        const baseQuery = { ...query }; delete baseQuery.isActive;
+        const [members, total, active, inactive] = await Promise.all([
+            findQuery, Member.countDocuments(query),
+            Member.countDocuments({ ...baseQuery, isActive: { $ne: false } }),
+            Member.countDocuments({ ...baseQuery, isActive: false })
         ]);
 
         res.json({
@@ -173,6 +173,7 @@ router.get('/', auth, async (req, res) => {
                 data: members,
                 count: members.length,
                 total,
+                statusCounts: { active, inactive },
                 page: pageNum,
                 pages: limitNum ? Math.ceil(total / limitNum) : 1
             }

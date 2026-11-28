@@ -13,6 +13,7 @@ const Order = require('../models/Order');
 const MilkCollection = require('../models/MilkCollection');
 const PurchaseFarmer = require('../models/PurchaseFarmer');
 const Member = require('../models/Member');
+const { inSellingTransaction, changeSellingMobile } = require('../lib/selling-mobile-guard');
 const SellingEntry = require('../models/SellingEntry');
 const Subscription = require('../models/Subscription');
 const Farmer = require('../models/Farmer');
@@ -1926,11 +1927,16 @@ router.put('/selling-members/:id', adminAuth, async (req, res) => {
         if (address !== undefined) updates.address = address?.trim() || '';
         if (ratePerLiter !== undefined) updates.ratePerLiter = parseFloat(ratePerLiter) || 50;
 
-        const member = await Member.findByIdAndUpdate(
-            req.params.id,
-            updates,
-            { new: true }
-        ).populate('owner', 'name email phone');
+        const member = await inSellingTransaction(async session => {
+            const current = await Member.findOne({ _id: req.params.id }).session(session).lean();
+            if (!current) return null;
+            if (updates.mobile !== undefined) {
+                updates.mobile = await changeSellingMobile(current.owner, current, updates.mobile, session);
+            }
+            return Member.findOneAndUpdate(
+                { _id: current._id, owner: current.owner }, updates, { new: true, session }
+            ).populate('owner', 'name email phone');
+        });
 
         if (!member) {
             return res.status(404).json({
@@ -1945,6 +1951,7 @@ router.put('/selling-members/:id', adminAuth, async (req, res) => {
             response: member
         });
     } catch (error) {
+        if (error.status) return res.status(error.status).json({ success: false, message: error.message });
         console.error('Update member error:', error);
         res.status(500).json({
             success: false,

@@ -42,6 +42,7 @@ import { readBonusLocal } from '@/lib/rateSettingsConfig';
 import { PurchaseSaleEntriesTable } from '@/components/purchase/tabs/PurchaseSaleEntriesTable';
 import { PurchaseReportTab } from '@/components/purchase/tabs/PurchaseReportTab';
 import { PurchaseFarmerTab } from '@/components/purchase/tabs/PurchaseFarmerTab';
+import { ListStatus, StatusCounts } from '@/components/common/StatusFilter';
 import { FAT_RATIO, SNF_RATIO } from '@/lib/rateSetting';
 import { TAB_ORDERS } from '@/components/common/AppTabs';
 import { useSubTabStore, PurchaseTab } from '@/lib/subTabStore';
@@ -69,6 +70,8 @@ export default function PurchaseScreen() {
     const { printText, isPrinting, isConnected: isPrinterConnected } = useBluetoothPrinter();
 
     const { purchaseTab: activeTab, setPurchaseTab: setActiveTab } = useSubTabStore();
+    const activeTabRef = useRef(activeTab);
+    activeTabRef.current = activeTab;
 
     // Customer state
     const [customers, setCustomers] = useState<PurchaseFarmer[]>([]);
@@ -177,6 +180,9 @@ export default function PurchaseScreen() {
     const [farmerPagination, setFarmerPagination] = useState<{ page: number; pages: number; total: number; limit: number } | null>(null);
     const [farmerHasMore, setFarmerHasMore] = useState(true);
     const [farmerLoadingMore, setFarmerLoadingMore] = useState(false);
+    const [farmerStatus, setFarmerStatus] = useState<ListStatus>('all');
+    const [farmerStatusCounts, setFarmerStatusCounts] = useState<StatusCounts | null>(null);
+    const farmerListRequest = useRef(0);
     const [reportFarmerCodeSearch, setReportFarmerCodeSearch] = useState('');
     const [saleEntrySearch, setSaleEntrySearch] = useState('');
 
@@ -255,29 +261,30 @@ export default function PurchaseScreen() {
     const fetchCustomers = useCallback(async (search?: string) => {
         try {
             const res = await purchaseFarmersApi.getAll({ search, limit: 10 });
-            if (res.success) setCustomers(res.response?.data || []);
+            if (res.success && activeTabRef.current !== 'Farmer') setCustomers(res.response?.data || []);
         } catch { }
     }, []);
 
     // Fetch customers including inactive for farmer tab — Load More 10
-    const fetchCustomersWithInactive = useCallback(async (search?: string, page: number = farmerPage) => {
+    const fetchCustomersWithInactive = useCallback(async (search: string = debouncedFarmerSearch, page: number = 1) => {
+        const request = ++farmerListRequest.current;
         try {
-            if (page === 1) setFarmerSearchLoading(true);
-            const res = await purchaseFarmersApi.getAll({ search, limit: 10, page, includeInactive: true });
+            if (page === 1) setFarmerSearchLoading(true); else setFarmerLoadingMore(true);
+            const res = await purchaseFarmersApi.getAll({ search: search.trim() || undefined, limit: 10, page, includeInactive: true, status: farmerStatus });
+            if (request !== farmerListRequest.current) return;
             if (res.success) {
                 const list = res.response?.data || [];
-                if (page === 1) setCustomers(list);
+                if (page === 1) { setCustomers(list); setFarmerPage(1); }
                 else setCustomers(prev => [...prev, ...list]);
+                setFarmerStatusCounts(res.response?.statusCounts ?? null);
                 if (res.response?.pagination) {
                     setFarmerPagination(res.response.pagination);
                     setFarmerHasMore(page < res.response.pagination.pages);
-                } else {
-                    setFarmerPagination(null);
-                    setFarmerHasMore(list.length >= 10);
-                }
-            }
-        } catch { } finally { setFarmerSearchLoading(false); }
-    }, [farmerPage]);
+                } else { setFarmerPagination(null); setFarmerHasMore(list.length >= 10); }
+            } else { setFarmerStatusCounts(null); showAlert('Error', res.message || 'Failed to load farmers'); }
+        } catch { if (request === farmerListRequest.current) setFarmerStatusCounts(null); }
+        finally { if (request === farmerListRequest.current) { setFarmerSearchLoading(false); setFarmerLoadingMore(false); } }
+    }, [debouncedFarmerSearch, farmerStatus, showAlert]);
 
     const fetchCollections = useCallback(async () => {
         const requestId = ++collectionsRequestIdRef.current;
@@ -364,12 +371,12 @@ export default function PurchaseScreen() {
     }, [reportStartDate, reportEndDate, selectedReportFarmer?._id, selectedReportFarmer?.code, reportKey]);
 
     useEffect(() => {
-        if (activeTab === 'Farmer') {
-            fetchCustomersWithInactive();
-        } else {
+        if (activeTab !== 'Farmer') {
+            ++farmerListRequest.current;
+            setFarmerPage(1);
             fetchCustomers();
         }
-    }, [activeTab]);
+    }, [activeTab, fetchCustomers]);
     useEffect(() => {
         printSettingsApi.get()
             .then(res => { if (res.success && res.response) setPrintSettings(res.response); })
@@ -388,7 +395,7 @@ export default function PurchaseScreen() {
         }, [loadRateSettings])
     );
     useEffect(() => { fetchCollections(); }, [fetchCollections]);
-    useEffect(() => { if (debouncedSearch !== undefined) fetchCustomers(debouncedSearch); }, [debouncedSearch]);
+    useEffect(() => { if (activeTab !== 'Farmer' && debouncedSearch !== undefined) fetchCustomers(debouncedSearch); }, [debouncedSearch, activeTab, fetchCustomers]);
     useEffect(() => {
         if (reportStartDate && reportEndDate) void fetchReportData();
         else {
@@ -398,32 +405,14 @@ export default function PurchaseScreen() {
         return () => { ++reportRequestIdRef.current; };
     }, [reportStartDate, reportEndDate, fetchReportData]);
 
-    // Farmer tab search - include inactive farmers — Load More 10
-    useEffect(() => { setFarmerPage(1); }, [debouncedFarmerSearch]);
+    // Server-side filtering and counts cover all matching records, not only loaded pages.
     useEffect(() => {
-        const searchFarmers = async () => {
-            try {
-                if (farmerPage === 1) setFarmerSearchLoading(true);
-                const res = await purchaseFarmersApi.getAll({ search: debouncedFarmerSearch.trim() || undefined, limit: 10, page: farmerPage, includeInactive: true });
-                if (res.success) {
-                    const list = res.response?.data || [];
-                    if (farmerPage === 1) setCustomers(list);
-                    else setCustomers(prev => [...prev, ...list]);
-                    if (res.response?.pagination) {
-                        setFarmerPagination(res.response.pagination);
-                        setFarmerHasMore(farmerPage < res.response.pagination.pages);
-                    } else setFarmerHasMore(list.length >= 10);
-                }
-            } catch { } finally { setFarmerSearchLoading(false); }
-        };
-        searchFarmers();
-    }, [debouncedFarmerSearch, farmerPage]);
-    const handleLoadMoreFarmers = useCallback(async () => {
-        if (farmerLoadingMore || !farmerHasMore) return;
-        setFarmerLoadingMore(true);
-        setFarmerPage(prev => prev + 1);
-        setFarmerLoadingMore(false);
-    }, [farmerLoadingMore, farmerHasMore]);
+        if (activeTab === 'Farmer') void fetchCustomersWithInactive(debouncedFarmerSearch, farmerPage);
+        return () => { ++farmerListRequest.current; };
+    }, [activeTab, debouncedFarmerSearch, farmerPage, fetchCustomersWithInactive]);
+    const handleLoadMoreFarmers = useCallback(() => {
+        if (!farmerLoadingMore && !farmerSearchLoading && farmerHasMore) setFarmerPage(prev => prev + 1);
+    }, [farmerLoadingMore, farmerSearchLoading, farmerHasMore]);
 
     // ── Inline farmer search by code — SERVER SIDE ───────────────────────────────
     // `customers` is only the first page of the farmers list (and the customer modal
@@ -820,14 +809,14 @@ export default function PurchaseScreen() {
         setShowCustomerModal(false);
     }, []);
 
-    // Soft delete customer (from app)
+    // Deactivate without deleting farmer records or their history.
     const handleDeleteCustomer = useCallback((id: string) => {
-        showConfirm('Deactivate Customer', 'This will deactivate the customer. Dairy owner can re-activate later.', async () => {
+        showConfirm('Deactivate Farmer', 'This farmer will become inactive. Their data will be preserved and they can be re-activated later.', async () => {
             setConfirmVisible(false);
             try {
                 const res = await purchaseFarmersApi.delete(id);
                 if (res.success) {
-                    showAlert('Success', 'Customer deactivated');
+                    showAlert('Success', 'Farmer deactivated');
                     if (activeTab === 'Farmer') {
                         fetchCustomersWithInactive();
                     } else {
@@ -837,15 +826,15 @@ export default function PurchaseScreen() {
                 } else showAlert('Error', res.message || 'Failed');
             } catch { showAlert('Error', 'Failed'); }
         });
-    }, [selectedCustomer, activeTab]);
+    }, [selectedCustomer, activeTab, fetchCustomersWithInactive, fetchCustomers, showAlert, showConfirm]);
 
     const handleRestoreCustomer = useCallback((id: string) => {
-        showConfirm('Activate Customer', 'Re-activate this customer? They will appear in active lists again.', async () => {
+        showConfirm('Activate Farmer', 'Re-activate this farmer? They will appear in active lists again.', async () => {
             setConfirmVisible(false);
             try {
                 const res = await purchaseFarmersApi.restore(id);
                 if (res.success) {
-                    showAlert('Success', 'Customer activated');
+                    showAlert('Success', 'Farmer activated');
                     if (activeTab === 'Farmer') {
                         fetchCustomersWithInactive();
                     } else {
@@ -854,7 +843,7 @@ export default function PurchaseScreen() {
                 } else showAlert('Error', res.message || 'Failed');
             } catch { showAlert('Error', 'Failed'); }
         });
-    }, [activeTab]);
+    }, [activeTab, fetchCustomersWithInactive, fetchCustomers, showAlert, showConfirm]);
 
     const onRefresh = useCallback(async () => {
         setRefreshing(true);
@@ -864,7 +853,7 @@ export default function PurchaseScreen() {
             await Promise.all([fetchCustomers(), fetchCollections()]);
         }
         setRefreshing(false);
-    }, [fetchCustomers, fetchCollections, activeTab]);
+    }, [fetchCustomers, fetchCustomersWithInactive, fetchCollections, activeTab]);
 
     const formatDate = (d: Date) => `${String(d.getDate()).padStart(2, '0')} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()]} ${d.getFullYear()}`;
     const formatDateStr = (dateStr: string) => {
@@ -1170,7 +1159,7 @@ export default function PurchaseScreen() {
 
 
     // Ponytail ctx — single source for all tabs (no prop drilling duplication)
-    const purchaseCtx: any = { s, colors, t, isDark, entryDate, setShowDateModal, formatDate, entryShift, setEntryShift, isMorning, selectedCustomer, setSelectedCustomer, setEditingCustomer, setShowAddCustomer, showInlineSearch, setShowInlineSearch, inlineSearchCode, setInlineSearchCode, inlineSearchResults, inlineSearchLoading, handleSelectCustomer, handleSaveEntry, milkType, setMilkType, milkQty, setMilkQty, fatValue, setFatValue, snfValue, setSnfValue, rateValue, setRateValue, computeAmount, isZero, setIsZero, noPrint, setNoPrint, saving, isPrinterConnected, historyTotals, todayRate, milkRateSettings, showCow, showBuffalo, bonusEnabled, bonusType, bonusRate, bonusApplied, setBonusApplied, computeBaseAmount, computeBonusAmount, fatRateLocked, fixRateLocked, collections, historyLoading, saleEntrySearch, setSaleEntrySearch, isPrinting, handlePrintPress, setActionMenuEntry, selectedReportFarmer, setSelectedReportFarmer, reportFarmerFilter, reportStartDate, reportEndDate, setReportStartDate, setReportEndDate, filteredReportTotals, filteredReportBonus, filteredReportCollections, reportLoading: reportPending, reportError: reportIsCurrent ? reportError : '', reportCollections: filteredReportCollections, reportTotalCount: reportIsCurrent ? reportTotalCount : 0, reportFarmerCodeSearch, setReportFarmerCodeSearch, reportFarmers, reportFarmerSearchLoading, reportFarmerSearchError, customers, farmerPage, setFarmerPage, farmerPagination, farmerHasMore, farmerLoadingMore, handleLoadMoreFarmers, setShowReportFarmerModal, showReportFarmerModal, handleReportBatchPrint, handleFullSummaryPrint, handleShortSummaryPrint, handleExportReportPdf, setPrintSource, formatDateStr, farmerTabSearch, setFarmerTabSearch, farmerSearchLoading, handleExportFarmersPdf, handleEditCustomer, handleDeleteCustomer, handleRestoreCustomer };
+    const purchaseCtx: any = { s, colors, t, isDark, entryDate, setShowDateModal, formatDate, entryShift, setEntryShift, isMorning, selectedCustomer, setSelectedCustomer, setEditingCustomer, setShowAddCustomer, showInlineSearch, setShowInlineSearch, inlineSearchCode, setInlineSearchCode, inlineSearchResults, inlineSearchLoading, handleSelectCustomer, handleSaveEntry, milkType, setMilkType, milkQty, setMilkQty, fatValue, setFatValue, snfValue, setSnfValue, rateValue, setRateValue, computeAmount, isZero, setIsZero, noPrint, setNoPrint, saving, isPrinterConnected, historyTotals, todayRate, milkRateSettings, showCow, showBuffalo, bonusEnabled, bonusType, bonusRate, bonusApplied, setBonusApplied, computeBaseAmount, computeBonusAmount, fatRateLocked, fixRateLocked, collections, historyLoading, saleEntrySearch, setSaleEntrySearch, isPrinting, handlePrintPress, setActionMenuEntry, selectedReportFarmer, setSelectedReportFarmer, reportFarmerFilter, reportStartDate, reportEndDate, setReportStartDate, setReportEndDate, filteredReportTotals, filteredReportBonus, filteredReportCollections, reportLoading: reportPending, reportError: reportIsCurrent ? reportError : '', reportCollections: filteredReportCollections, reportTotalCount: reportIsCurrent ? reportTotalCount : 0, reportFarmerCodeSearch, setReportFarmerCodeSearch, reportFarmers, reportFarmerSearchLoading, reportFarmerSearchError, customers, farmerPage, setFarmerPage, farmerPagination, farmerHasMore, farmerLoadingMore, handleLoadMoreFarmers, setShowReportFarmerModal, showReportFarmerModal, handleReportBatchPrint, handleFullSummaryPrint, handleShortSummaryPrint, handleExportReportPdf, setPrintSource, formatDateStr, farmerTabSearch, setFarmerTabSearch, farmerSearchLoading, farmerStatus, setFarmerStatus, farmerStatusCounts, handleExportFarmersPdf, handleEditCustomer, handleDeleteCustomer, handleRestoreCustomer };
 
     return (
         <View style={s.container}>

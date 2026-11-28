@@ -7,6 +7,7 @@ import { X, Check, RotateCcw } from 'lucide-react-native';
 import { PurchaseFarmer, purchaseFarmersApi, rateChartsApi } from '@/lib/milkeyApi';
 import { SuccessModal } from '../SuccessModal';
 import { useDebounce } from '@/hooks/useDebounce';
+import { PRICE_BASIS_OPTIONS } from './priceBasis';
 
 interface AddCustomerSheetProps {
     visible: boolean;
@@ -16,12 +17,6 @@ interface AddCustomerSheetProps {
     colors: any;
     isDark: boolean;
 }
-
-const PRICE_BASIS_OPTIONS = [
-    { value: 'fat_snf', label: 'Rate Chart' },
-    { value: 'rate', label: 'Fix Rate' },
-    { value: 'fat', label: 'Fat Rate' },
-];
 
 const ALERT_METHOD_OPTIONS = [
     { value: 'none', label: 'None' },
@@ -168,7 +163,7 @@ function AddCustomerSheetInner({ visible, onClose, onSuccess, editingFarmer, col
 
                     <ScrollView style={s.body} contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
                         <View style={s.sectionCard}>
-                            <Text style={s.sectionTitle}>Customer Details — Combined (C+R)</Text>
+                            <Text style={s.sectionTitle}>Customer Details</Text>
 
                             <View style={s.field}>
                                 <Text style={s.fieldLabel}>1. Code</Text>

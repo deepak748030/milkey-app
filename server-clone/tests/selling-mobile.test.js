@@ -16,7 +16,7 @@ test('Indian prefixes and phone formatting resolve to the same number', () => {
     assert.match('+1 212 555 1234', sellingMobilePattern('12125551234'));
 });
 
-function fixture(initial = [], options = {}) {
+function fixture(initial = [], options = {}, server = 'server-clone') {
     let sequence = 0;
     const state = { members: initial.map(m => ({ ...m })), reservations: [] };
     const handlers = {};
@@ -77,12 +77,12 @@ function fixture(initial = [], options = {}) {
         '../middleware/subscription': { requireSubscription: () => () => {} },
         '../lib/whatsappZyptos': { sendMemberWelcome: async () => {} },
     };
-    const code = fs.readFileSync(require.resolve('../routes/members'), 'utf8');
+    const code = fs.readFileSync(require.resolve(`../../${server}/routes/members`), 'utf8');
     vm.runInNewContext(code, { require: name => { if (!(name in deps)) throw Error(name); return deps[name]; }, module: { exports: {} }, console, String, Number, Math, Error, Object, parseFloat });
     const adminRouter = {};
     for (const method of ['get', 'post', 'put', 'delete']) adminRouter[method] = (url, ...args) => { handlers[`admin ${method} ${url}`] = args.at(-1); };
     const adminDeps = { express: { Router: () => adminRouter }, '../models/Member': Member, '../lib/selling-mobile-guard': guard.exports };
-    vm.runInNewContext(fs.readFileSync(require.resolve('../routes/admin'), 'utf8'), { require: name => adminDeps[name] || {}, module: { exports: {} }, console, String, Number, Math, Error, Object, parseFloat });
+    vm.runInNewContext(fs.readFileSync(require.resolve(`../../${server}/routes/admin`), 'utf8'), { require: name => adminDeps[name] || {}, module: { exports: {} }, console, String, Number, Math, Error, Object, parseFloat });
     async function request(method, body, owner = 'dairy1', id = '') {
         const res = { statusCode: 200, status(n) { this.statusCode = n; return this; }, json(body) { this.body = body; return this; } };
         await handlers[method]({ body, userId: owner, params: { id }, query: {} }, res);
@@ -90,6 +90,23 @@ function fixture(initial = [], options = {}) {
     }
     return { state, request };
 }
+
+test('old-server admin editing also prevents taking another inactive customer phone', async () => {
+    const ctx = fixture([
+        { _id: 'old', owner: 'dairy1', mobile: '+91 74893 01982', name: 'Old', isActive: false },
+        { _id: 'other', owner: 'dairy1', mobile: '9999999999', name: 'Other', isActive: true }
+    ], {}, 'server');
+    const result = await ctx.request('admin put /selling-members/:id', { name: 'Changed', mobile: '7489301982' }, 'dairy1', 'other');
+    assert.equal(result.statusCode, 409); assert.equal(ctx.state.members[1].name, 'Other');
+});
+
+test('old-server selling endpoint also prevents reuse of inactive phone numbers', async () => {
+    const ctx = fixture([{ _id: 'old', owner: 'dairy1', mobile: '+91 74893 01982', name: 'Old', isActive: false }], {}, 'server');
+    const result = await ctx.request('post /', { name: 'New', mobile: '7489301982' });
+    assert.equal(result.statusCode, 409);
+    assert.equal(ctx.state.members.length, 1); assert.equal(ctx.state.members[0].isActive, false);
+    assert.equal((await ctx.request('post /', { name: 'Other', mobile: '7489301982' }, 'dairy2')).statusCode, 201);
+});
 
 test('create rejects same-dairy legacy or inactive phone, but permits another dairy', async () => {
     const ctx = fixture([{ _id: 'old', owner: 'dairy1', mobile: '+91 74893 01982', name: 'Old', isActive: false }]);
