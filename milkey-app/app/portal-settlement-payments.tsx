@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, IndianRupee } from 'lucide-react-native';
 import { Pressable } from '@/components/ui/HapticPressable';
 import { useTheme } from '@/hooks/useTheme';
+import { portalPaymentHeading } from '@/lib/portalPaymentHeading';
 import {
     clearPortalSession,
     getPortalSession,
@@ -112,9 +113,7 @@ export function SettlementPaymentsScreen({ selling = false }: { selling?: boolea
         </View>
     );
     const renderPayment = ({ item, index }: { item: PortalPaymentRow; index: number }) => {
-        const range = item.periodStart && item.periodEnd
-            ? `${dateText(item.periodStart)} - ${dateText(item.periodEnd)}`
-            : dateText(item.date);
+        const range = portalPaymentHeading(item, selling, dateText);
         const closing = Number(item.closingBalance || 0);
         return (
             <View style={[styles.paymentCard, { backgroundColor: colors.card, borderColor: border }]}>

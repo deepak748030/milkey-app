@@ -40,6 +40,7 @@ import {
 } from 'lucide-react-native';
 import { useTheme } from '@/hooks/useTheme';
 import { clearAuth } from '@/lib/authStore';
+import { portalPaymentHeading } from '@/lib/portalPaymentHeading';
 import {
     clearPortalSession,
     firstAvailablePortalModule,
@@ -461,9 +462,7 @@ function CollectionSettlementHistory({
     return (
         <View>
             {rows.map((row, index) => {
-                const range = row.periodStart && row.periodEnd
-                    ? `${settlementDate(row.periodStart)} - ${settlementDate(row.periodEnd)}`
-                    : settlementDate(row.date);
+                const range = portalPaymentHeading(row, selling, settlementDate);
                 const closing = Number(row.closingBalance || 0);
                 return (
                     <View key={row.id} style={s.settlementCard}>

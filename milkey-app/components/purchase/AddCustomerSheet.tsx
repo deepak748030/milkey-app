@@ -151,7 +151,7 @@ function AddCustomerSheetInner({ visible, onClose, onSuccess, editingFarmer, col
                 <View style={s.sheet}>
                     <View style={s.handle} />
                     <View style={s.header}>
-                        <Text style={s.title}>{editingFarmer ? 'Edit Customer' : 'Add Customer'}</Text>
+                        <Text style={s.title}>{editingFarmer ? 'Edit Farmer' : 'Add Farmer'}</Text>
                         <Pressable onPress={onClose} hitSlop={12} style={s.closeBtn}><X size={26} color="#ef4444" strokeWidth={3} /></Pressable>
                     </View>
                     <View style={s.topActions}>
@@ -163,12 +163,12 @@ function AddCustomerSheetInner({ visible, onClose, onSuccess, editingFarmer, col
 
                     <ScrollView style={s.body} contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
                         <View style={s.sectionCard}>
-                            <Text style={s.sectionTitle}>Customer Details</Text>
+                            <Text style={s.sectionTitle}>Farmer Details</Text>
 
                             <View style={s.field}>
                                 <Text style={s.fieldLabel}>1. Code</Text>
                                 <View style={s.inputRow}>
-                                    <TextInput style={[s.input, { flex: 1 }, editingFarmer && s.inputDisabled]} value={code} onChangeText={setCode} placeholder="e.g. 1, A01" placeholderTextColor={colors.mutedForeground} editable={!editingFarmer} autoCapitalize="characters" />
+                                    <TextInput style={[s.input, { flex: 1 }, editingFarmer && s.inputDisabled]} value={code} onChangeText={setCode} placeholder="e.g. 1, A01" placeholderTextColor={colors.mutedForeground} editable={!editingFarmer} keyboardType="number-pad" inputMode="numeric" autoCapitalize="characters" />
                                     {!editingFarmer && code.trim().length > 0 && (
                                         <View style={s.codeStatus}>
                                             {checkingCode ? <ActivityIndicator size="small" color={colors.primary} /> : codeAvailable === true ? <View style={[s.codeIcon, { backgroundColor: colors.primary + '20' }]}><Check size={16} color={colors.primary} /></View> : codeAvailable === false ? <View style={[s.codeIcon, { backgroundColor: '#ef444420' }]}><X size={16} color="#ef4444" /></View> : null}
@@ -181,7 +181,7 @@ function AddCustomerSheetInner({ visible, onClose, onSuccess, editingFarmer, col
 
                             <View style={s.field}>
                                 <Text style={s.fieldLabel}>2. Name</Text>
-                                <TextInput style={s.input} value={name} onChangeText={setName} placeholder="Customer name" placeholderTextColor={colors.mutedForeground} />
+                                <TextInput style={s.input} value={name} onChangeText={setName} placeholder="Farmer name" placeholderTextColor={colors.mutedForeground} />
                             </View>
 
                             <View style={s.field}>
