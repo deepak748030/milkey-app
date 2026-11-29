@@ -76,6 +76,22 @@ test('selling payments use saved settlement values and exclude other owners and 
     assert.ok(data.nextCursor);
     assert.equal(rows.length, 7);
 });
+test('selling payment API returns saved till date separately from payment and created dates', async () => {
+    const till = new Date('2026-10-31T00:00:00Z');
+    const paid = new Date('2026-11-08T00:00:00Z');
+    const created = new Date('2026-11-09T00:00:00Z');
+    const ctx = fixture([payment(1, { periodStart: null, periodEnd: till, date: paid, createdAt: created })]);
+    const row = (await ctx.request()).body.response.payments[0];
+    assert.equal(row.periodEnd, till.toISOString());
+    assert.equal(row.periodStart, '');
+    assert.equal(row.date, paid.toISOString());
+    assert.equal(row.createdAt, created.toISOString());
+    const project = ctx.queries[0].find(step => step.$project).$project;
+    assert.equal(project.periodEnd, 1);
+    assert.equal(project.createdAt, 1);
+    const missing = (await fixture([payment(2, { periodEnd: null, date: paid })]).request()).body.response.payments[0];
+    assert.equal(missing.periodEnd, '');
+});
 test('selling payment paging reaches all 127 records with identical and missing dates', async () => {
     const ctx = fixture(Array.from({ length: 127 }, (_, i) => payment(i + 1, { date: i > 119 ? null : new Date('2026-11-22T00:00:00Z') })));
     let data = (await ctx.request()).body.response;
