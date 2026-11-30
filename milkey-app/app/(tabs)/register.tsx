@@ -2411,7 +2411,6 @@ export default function RegisterScreen() {
                                 <View style={styles.dateRow}>
                                     <Pressable
                                         style={styles.dateInputWrapper}
-                                        disabled={!!editingPayment.settledCollections?.length || Array.isArray(editingPayment.collectionSnapshots)}
                                         onPress={() => {
                                             setTempCalendarDate(editPeriodStart ? new Date(editPeriodStart + 'T00:00:00') : new Date());
                                             setShowEditStartDatePicker(true);
@@ -2424,7 +2423,6 @@ export default function RegisterScreen() {
                                     </Pressable>
                                     <Pressable
                                         style={styles.dateInputWrapper}
-                                        disabled={!!editingPayment.settledCollections?.length || Array.isArray(editingPayment.collectionSnapshots)}
                                         onPress={() => {
                                             setTempCalendarDate(editPeriodEnd ? new Date(editPeriodEnd + 'T00:00:00') : new Date());
                                             setShowEditEndDatePicker(true);
@@ -2437,7 +2435,7 @@ export default function RegisterScreen() {
                                     </Pressable>
                                 </View>
 
-                                {(!!editingPayment.settledCollections?.length || Array.isArray(editingPayment.collectionSnapshots)) && <Text style={{ fontSize: 11, color: colors.mutedForeground, marginTop: 4 }}>Period is fixed because entries are linked to this settlement.</Text>}
+                                <Text style={{ fontSize: 11, color: colors.mutedForeground, marginTop: 4 }}>Changing the period does not change saved entries or amounts.</Text>
                                 {editingPayment.entriesAmount != null && editingPayment.extraMilkAmount != null ? <>
                                     <Text style={[styles.editPaymentLabel, { color: colors.foreground, marginTop: 10 }]}>Entries Amount: ₹{editingPayment.entriesAmount.toFixed(2)}</Text>
                                     <View style={styles.editPaymentInputGroup}>

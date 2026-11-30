@@ -700,22 +700,52 @@ router.put('/:id', auth, requireSubscription('register'), async (req, res) => {
             });
         }
 
-        // **VALIDATION: Check for overlapping payment periods when updating dates**
+        const dateKey = value => {
+            const date = value ? new Date(value) : null;
+            return date && !Number.isNaN(date.getTime()) ? date.toISOString().slice(0, 10) : '';
+        };
+        if ((periodStart !== undefined && !localDayStart(periodStart, 0)) ||
+            (periodEnd !== undefined && !localDayStart(periodEnd, 0))) {
+            return res.status(400).json({ success: false, message: 'Please enter valid period dates.' });
+        }
+        const periodChanged = (periodStart !== undefined && periodStart !== dateKey(payment.periodStart)) ||
+            (periodEnd !== undefined && periodEnd !== dateKey(payment.periodEnd));
+
+        // Check other periods on the server, not only the loaded calendar page.
         if (periodStart || periodEnd) {
             const newPeriodStart = periodStart ? new Date(periodStart + 'T12:00:00') : payment.periodStart;
             const newPeriodEnd = periodEnd ? new Date(periodEnd + 'T12:00:00') : payment.periodEnd;
 
+            if (periodChanged && (!newPeriodStart || !newPeriodEnd || Number.isNaN(new Date(newPeriodStart).getTime()) || Number.isNaN(new Date(newPeriodEnd).getTime()))) {
+                return res.status(400).json({ success: false, message: 'Both valid period dates are required.' });
+            }
+            if (newPeriodStart && newPeriodEnd && newPeriodStart > newPeriodEnd) {
+                return res.status(400).json({ success: false, message: 'The period start must not be after its end.' });
+            }
             if (newPeriodStart && newPeriodEnd) {
                 // Find other payments for this farmer (excluding the current one being updated)
                 const existingPayments = await Payment.find({
                     farmer: payment.farmer,
                     owner: req.userId,
                     _id: { $ne: payment._id }, // Exclude current payment
-                    periodStart: { $ne: null },
                     periodEnd: { $ne: null }
                 }).lean();
 
+                // Preserve the established order of settlements. Reordering
+                // them would make previous/closing balances refer to a different
+                // chain, even though this operation changes dates only.
+                if (periodChanged) {
+                    const oldEnd = payment.periodEnd ? new Date(payment.periodEnd).getTime() : NaN;
+                    const newEnd = new Date(newPeriodEnd).getTime();
+                    const reorders = existingPayments.some(p => {
+                        const other = new Date(p.periodEnd).getTime();
+                        return !Number.isFinite(oldEnd) || !Number.isFinite(other) || oldEnd === other || newEnd === other ||
+                            (oldEnd < other && newEnd > other) || (oldEnd > other && newEnd < other);
+                    });
+                    if (reorders) return res.status(409).json({ success: false, message: 'The selected period would change the order of payments. Choose a period that keeps their existing order.' });
+                }
                 const overlappingPayments = existingPayments.filter(p => {
+                    if (!p.periodStart || !p.periodEnd) return false;
                     const existingStart = new Date(p.periodStart);
                     const existingEnd = new Date(p.periodEnd);
                     return rangesOverlap(newPeriodStart, newPeriodEnd, existingStart, existingEnd);
@@ -738,13 +768,6 @@ router.put('/:id', auth, requireSubscription('register'), async (req, res) => {
             }
         }
 
-        // Changing a period does not re-settle its linked entries. Do not
-        // silently associate existing entries with a different date range.
-        const dateKey = (value) => value ? new Date(value).toISOString().slice(0, 10) : '';
-        if ((payment.settledCollections?.length || payment.collectionSnapshots !== undefined) &&
-            ((periodStart && periodStart !== dateKey(payment.periodStart)) || (periodEnd && periodEnd !== dateKey(payment.periodEnd)))) {
-            return res.status(409).json({ success: false, message: 'The period cannot be changed for a settlement with linked entries.' });
-        }
         if ((amount !== undefined && (cents(amount) === null || cents(amount) < 0)) ||
             (totalMilkAmount !== undefined && (cents(totalMilkAmount) === null || cents(totalMilkAmount) < 0))) {
             return res.status(400).json({ success: false, message: 'Please enter valid payment amounts.' });
@@ -772,6 +795,19 @@ router.put('/:id', auth, requireSubscription('register'), async (req, res) => {
             // longer known; never present it as if it were still accurate.
             payment.entriesAmount = undefined;
             payment.extraMilkAmount = undefined;
+        }
+
+        // Date-only edits change the displayed period, not the saved financial
+        // values, linked entries, snapshots, advances or farmer balance.
+        if (periodChanged && !amountChanged) {
+            if (paymentMethod) payment.paymentMethod = paymentMethod;
+            if (reference !== undefined) payment.reference = reference.trim();
+            if (notes !== undefined) payment.notes = notes.trim();
+            if (periodStart) payment.periodStart = new Date(periodStart + 'T12:00:00');
+            if (periodEnd) payment.periodEnd = new Date(periodEnd + 'T12:00:00');
+            await payment.save();
+            const result = await Payment.findById(payment._id).populate('farmer', 'code name').lean();
+            return res.json({ success: true, message: 'Payment updated successfully', response: result });
         }
 
         // Calculate the difference in payment amount
