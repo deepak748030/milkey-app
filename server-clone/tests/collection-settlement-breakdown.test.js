@@ -32,9 +32,10 @@ function fixture({ transactionUnavailable = false } = {}) {
         { _id: 'late', date: new Date('2026-11-24T18:29:59Z'), amount: 390, quantity: 6.5, rate: 60, shift: 'evening' },
         { _id: 'outside', date: new Date('2026-11-24T18:30:00Z'), amount: 100 },
     ];
-    const farmer = { _id: 'farmer', code: '1', currentBalance: -376, markModified: () => {}, save: async () => {} };
+    const farmer = { _id: 'farmer', code: '1', currentBalance: -376, markModified: () => {}, save: async () => { state.farmerSaves = (state.farmerSaves || 0) + 1; } };
+    state.farmer = farmer;
     const Payment = {
-        find: () => chain([]),
+        find: () => chain(state.otherPayments || []),
         findOne: query => chain(query._id ? state.payment : (state.latest || state.payment)),
         findById: () => chain(state.payment),
         create: async data => { state.payment = { ...data[0], _id: 'payment', save: async () => {} }; return [state.payment]; },
@@ -81,7 +82,7 @@ test('stale and invalid splits never save or mark entries paid', async () => {
     }
 });
 
-test('edit updates extra but rejects changed linked period or inconsistent split', async () => {
+test('edit updates extra and allows date-only changes without changing linked entries or amounts', async () => {
     const ctx = fixture();
     await ctx.call('post /', base);
     let result = await ctx.call('put /:id', { amount: 0, totalMilkAmount: 700, extraMilkAmount: 10, periodStart: base.periodStart, periodEnd: base.periodEnd });
@@ -91,9 +92,62 @@ test('edit updates extra but rejects changed linked period or inconsistent split
     assert.equal(ctx.state.payment.totalMilkAmount, 700);
     result = await ctx.call('put /:id', { totalMilkAmount: 700, extraMilkAmount: 9 });
     assert.equal(result.statusCode, 400);
-    result = await ctx.call('put /:id', { periodEnd: '2026-11-25' });
-    assert.equal(result.statusCode, 409);
-    assert.equal(ctx.state.payment.periodEnd.toISOString().slice(0, 10), base.periodEnd);
+    const before = JSON.stringify({ snapshots: ctx.state.payment.collectionSnapshots, ids: ctx.state.payment.settledCollections,
+        amount: ctx.state.payment.amount, milk: ctx.state.payment.totalMilkAmount, entries: ctx.state.payment.entriesAmount,
+        extra: ctx.state.payment.extraMilkAmount, net: ctx.state.payment.netPayable, closing: ctx.state.payment.closingBalance,
+        advances: ctx.state.payment.settledAdvances, balance: ctx.state.farmer.currentBalance });
+    const farmerSaves = ctx.state.farmerSaves;
+    result = await ctx.call('put /:id', { amount: 0, totalMilkAmount: 700, extraMilkAmount: 10, periodStart: base.periodStart, periodEnd: '2026-11-25' });
+    assert.equal(result.statusCode, 200);
+    assert.equal(ctx.state.payment.periodEnd.toISOString().slice(0, 10), '2026-11-25');
+    assert.equal(JSON.stringify({ snapshots: ctx.state.payment.collectionSnapshots, ids: ctx.state.payment.settledCollections,
+        amount: ctx.state.payment.amount, milk: ctx.state.payment.totalMilkAmount, entries: ctx.state.payment.entriesAmount,
+        extra: ctx.state.payment.extraMilkAmount, net: ctx.state.payment.netPayable, closing: ctx.state.payment.closingBalance,
+        advances: ctx.state.payment.settledAdvances, balance: ctx.state.farmer.currentBalance }), before);
+    assert.equal(ctx.state.farmerSaves, farmerSaves);
+});
+
+test('older payment period can be edited without changing saved money, entries or later balance', async () => {
+    const ctx = fixture(); await ctx.call('post /', base);
+    ctx.state.latest = { _id: 'later', closingBalance: 123 };
+    ctx.state.otherPayments = [{ _id: 'later', periodStart: new Date('2026-11-27T12:00:00Z'), periodEnd: new Date('2026-11-28T12:00:00Z') }];
+    const saved = JSON.stringify({ ...ctx.state.payment, periodStart: null, periodEnd: null });
+    const farmerSaves = ctx.state.farmerSaves, balance = ctx.state.farmer.currentBalance;
+    const response = await ctx.call('put /:id', { periodEnd: '2026-11-25', amount: 0, totalMilkAmount: 690, extraMilkAmount: 0 });
+    assert.equal(response.statusCode, 200);
+    assert.equal(ctx.state.payment.periodEnd.toISOString().slice(0, 10), '2026-11-25');
+    assert.equal(JSON.stringify({ ...ctx.state.payment, periodStart: null, periodEnd: null }), saved);
+    assert.equal(ctx.state.farmerSaves, farmerSaves);
+    assert.equal(ctx.state.farmer.currentBalance, balance);
+    assert.equal(ctx.state.latest.closingBalance, 123);
+});
+
+test('date edits reject reversed, overlapping and reordered periods', async () => {
+    for (const mode of ['reversed', 'reordered', 'reorderedOlder', 'overlap', 'invalid']) {
+        const ctx = fixture(); await ctx.call('post /', base);
+        if (mode === 'reordered') ctx.state.otherPayments = [{ periodStart: new Date('2026-11-10T12:00:00Z'), periodEnd: new Date('2026-11-15T12:00:00Z') }];
+        if (mode === 'reorderedOlder') ctx.state.otherPayments = [{ periodStart: new Date('2026-11-27T12:00:00Z'), periodEnd: new Date('2026-11-28T12:00:00Z') }];
+        if (mode === 'overlap') ctx.state.otherPayments = [{ periodStart: new Date('2026-11-20T12:00:00Z'), periodEnd: new Date('2026-11-22T12:00:00Z') }];
+        const edits = mode === 'reversed' ? { periodStart: '2026-11-30', periodEnd: '2026-11-25' } :
+            mode === 'reordered' ? { periodStart: '2026-11-01', periodEnd: '2026-11-05' } :
+            mode === 'reorderedOlder' ? { periodStart: '2026-11-29', periodEnd: '2026-11-30' } :
+            mode === 'overlap' ? { periodStart: '2026-11-21', periodEnd: '2026-11-25' } : { periodEnd: '2026-02-30' };
+        const before = JSON.stringify(ctx.state.payment);
+        const response = await ctx.call('put /:id', edits);
+        assert.ok(response.statusCode >= 400, mode);
+        assert.equal(JSON.stringify(ctx.state.payment), before, mode);
+    }
+});
+
+test('an empty snapshot is still editable without creating or settling entries', async () => {
+    const ctx = fixture(); await ctx.call('post /', base);
+    ctx.state.payment.collectionSnapshots = []; ctx.state.payment.settledCollections = [];
+    const priorPaidIds = JSON.stringify(ctx.state.paidIds);
+    const response = await ctx.call('put /:id', { periodEnd: '2026-11-25' });
+    assert.equal(response.statusCode, 200);
+    assert.equal(ctx.state.payment.collectionSnapshots.length, 0);
+    assert.equal(ctx.state.payment.settledCollections.length, 0);
+    assert.equal(JSON.stringify(ctx.state.paidIds), priorPaidIds);
 });
 
 test('older clients changing the total invalidate the split without changing snapshots', async () => {
