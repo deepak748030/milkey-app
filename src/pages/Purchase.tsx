@@ -189,7 +189,7 @@ export function Purchase() {
     }
 
     return (
-        <div className="py-4 sm:p-6 space-y-4 sm:space-y-6">
+        <div className="space-y-4 sm:space-y-6">
             {/* Header */}
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div>

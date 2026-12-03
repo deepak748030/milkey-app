@@ -24,7 +24,7 @@ export function DauPage(){
     ]
     return (
         <div className="space-y-6 animate-fade-in pb-6">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div><h1 className="text-2xl font-bold">DAU / WAU / MAU</h1><p className="text-sm text-muted-foreground">Daily active users — Notifications & re-engagement</p></div>
                 <div className="flex gap-2">
                     <div className="flex bg-card border border-border rounded-lg p-1">{(['today','weekly','monthly'] as const).map(v=>(<button key={v} onClick={()=>setFilter(v)} className={cn('px-3 py-1.5 text-xs rounded-md', filter===v?'bg-primary text-primary-foreground':'text-muted-foreground')}>{v}</button>))}</div>

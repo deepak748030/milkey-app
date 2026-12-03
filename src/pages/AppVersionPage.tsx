@@ -51,7 +51,7 @@ export function AppVersionPage() {
 
     if (loading) {
         return (
-            <div className="py-6 sm:p-6 space-y-6">
+            <div className="space-y-6">
                 <div className="h-8 w-48 bg-muted rounded animate-pulse" />
                 <div className="bg-card rounded-lg border border-border p-6 space-y-4">
                     {Array.from({ length: 6 }).map((_, i) => (
@@ -63,7 +63,7 @@ export function AppVersionPage() {
     }
 
     return (
-        <div className="py-4 sm:p-6 space-y-6 max-w-4xl">
+        <div className="max-w-4xl space-y-6">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div>
                     <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">

@@ -131,60 +131,337 @@ body {
 .no-scrollbar::-webkit-scrollbar { display:none; }
 .no-scrollbar { -ms-overflow-style:none; scrollbar-width:none; }
 
-/* Admin workspace: restrained Milkey green, neutral surfaces and a shared type rhythm.
-   Scoped to the authenticated admin shell so public pages and the mobile app are unaffected. */
+/* ------------------------------------------------------------------
+   Admin workspace design system (authenticated dashboard only).
+   Quiet dairy operations look: white surfaces, deep green accents,
+   hairline dividers, tabular figures. Scoped to .admin-ui so the
+   public pages (login, privacy, delete account) keep their own styling.
+   Visual review method: Unslop by Damir Sokolovsky (CC BY 4.0).
+   Component primitives adapted from UI Peak (MIT) and BoardUI (MIT),
+   icons from Remix Icon 1.0. See THIRD_PARTY_NOTICES.md.
+------------------------------------------------------------------- */
 .admin-ui {
-  --background: 150 8% 98%;
-  --foreground: 150 10% 13%;
+  color-scheme: light;
+  --background: 150 14% 98.2%;
+  --foreground: 158 22% 12%;
   --card: 0 0% 100%;
-  --card-foreground: 150 10% 13%;
-  --primary: 145 58% 29%;
+  --card-foreground: 158 22% 12%;
+  --primary: 148 62% 26%;
   --primary-foreground: 0 0% 100%;
-  --secondary: 145 20% 94%;
-  --secondary-foreground: 145 54% 25%;
-  --muted: 150 7% 95%;
-  --muted-foreground: 150 6% 39%;
-  --accent: 145 58% 29%;
-  --success: 145 58% 29%;
-  --border: 150 8% 88%;
-  --input: 150 8% 85%;
-  --ring: 145 58% 35%;
+  --secondary: 150 26% 95%;
+  --secondary-foreground: 148 52% 22%;
+  --muted: 150 12% 96%;
+  --muted-foreground: 152 8% 42%;
+  --accent: 148 62% 26%;
+  --accent-foreground: 0 0% 100%;
+  --destructive: 2 66% 47%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 148 58% 29%;
+  --success-foreground: 0 0% 100%;
+  --warning: 33 88% 40%;
+  --warning-foreground: 0 0% 100%;
+  --border: 152 12% 89%;
+  --input: 152 12% 85%;
+  --ring: 148 55% 34%;
+  --chart-1: 148 55% 33%;
+  --chart-2: 152 18% 62%;
+  --chart-3: 33 82% 52%;
+  --chart-4: 196 58% 44%;
+  --chart-5: 262 40% 58%;
+  --admin-line: 152 13% 91%;
+  --admin-line-strong: 152 11% 83%;
+  --admin-surface: 0 0% 100%;
+  --admin-surface-sunken: 150 16% 97%;
+  --admin-nav-active: 148 44% 95%;
+  --admin-shadow: 0 1px 2px hsl(158 25% 12% / 0.04), 0 10px 26px -20px hsl(158 25% 12% / 0.22);
   --sidebar: 0 0% 100%;
-  --sidebar-foreground: 150 8% 24%;
-  --sidebar-muted: 150 5% 40%;
-  --sidebar-hover: 150 7% 96%;
-  --sidebar-border: 150 8% 90%;
+  --sidebar-foreground: 158 12% 21%;
+  --sidebar-muted: 152 7% 45%;
+  --sidebar-hover: 150 12% 96.5%;
+  --sidebar-active: 148 44% 95%;
+  --sidebar-active-foreground: 148 58% 22%;
+  --sidebar-border: 152 13% 91%;
+  --radius: 0.75rem;
 }
+
 .dark .admin-ui {
-  --background: 150 5% 8%;
-  --foreground: 150 7% 94%;
-  --card: 150 5% 11%;
-  --card-foreground: 150 7% 94%;
-  --primary: 145 58% 29%;
+  color-scheme: dark;
+  --background: 155 9% 7%;
+  --foreground: 150 8% 93%;
+  --card: 155 8% 10.5%;
+  --card-foreground: 150 8% 93%;
+  --primary: 148 46% 40%;
   --primary-foreground: 0 0% 100%;
-  --secondary: 150 8% 17%;
-  --secondary-foreground: 145 50% 72%;
-  --muted: 150 5% 16%;
-  --muted-foreground: 150 5% 69%;
-  --accent: 145 58% 29%;
-  --success: 145 58% 29%;
-  --border: 150 5% 23%;
-  --input: 150 5% 27%;
-  --ring: 145 48% 58%;
-  --sidebar: 150 5% 10%;
-  --sidebar-foreground: 150 5% 85%;
-  --sidebar-muted: 150 5% 65%;
-  --sidebar-hover: 150 5% 16%;
-  --sidebar-border: 150 5% 21%;
+  --secondary: 155 7% 16%;
+  --secondary-foreground: 148 40% 74%;
+  --muted: 155 6% 15%;
+  --muted-foreground: 150 6% 66%;
+  --accent: 148 46% 40%;
+  --destructive: 2 58% 46%;
+  --warning: 33 72% 46%;
+  --border: 155 6% 21%;
+  --input: 155 6% 25%;
+  --ring: 148 42% 55%;
+  --chart-1: 148 44% 52%;
+  --chart-2: 152 14% 55%;
+  --chart-3: 33 74% 58%;
+  --chart-4: 196 52% 58%;
+  --chart-5: 262 42% 68%;
+  --admin-line: 155 6% 20%;
+  --admin-line-strong: 155 6% 26%;
+  --admin-surface: 155 8% 10.5%;
+  --admin-surface-sunken: 155 8% 9%;
+  --admin-nav-active: 148 24% 17%;
+  --admin-shadow: 0 1px 2px hsl(0 0% 0% / 0.3), 0 12px 28px -22px hsl(0 0% 0% / 0.8);
+  --sidebar: 155 9% 8.5%;
+  --sidebar-foreground: 150 6% 84%;
+  --sidebar-muted: 150 5% 62%;
+  --sidebar-hover: 155 6% 14%;
+  --sidebar-active: 148 24% 17%;
+  --sidebar-active-foreground: 148 46% 78%;
+  --sidebar-border: 155 6% 17%;
 }
 .dark .admin-ui .text-primary,
-.dark .admin-ui .text-success { color: hsl(145 50% 68%); }
-.admin-ui main h1 { font-weight: 600; letter-spacing: -0.015em; }
+.dark .admin-ui .text-success { color: hsl(148 46% 68%); }
+
+/* Typography rhythm — beats page-level utilities so every page agrees. */
+.admin-ui main { font-size: 14px; }
+.admin-ui main h1 {
+  font-size: 1.375rem;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.022em;
+  color: hsl(var(--foreground));
+}
+.admin-ui main h2 { font-size: 1.0625rem; line-height: 1.3; font-weight: 600; letter-spacing: -0.014em; }
+.admin-ui main h3 { font-size: 0.9375rem; line-height: 1.35; font-weight: 600; letter-spacing: -0.01em; }
+.admin-ui main h4 { font-size: 0.8125rem; line-height: 1.35; font-weight: 600; }
+@media (min-width: 640px) {
+  .admin-ui main h1 { font-size: 1.5rem; }
+}
+@media (max-width: 399px) {
+  .admin-ui main h1 { font-size: 1.1875rem; }
+  .ui-seg { font-size: 0.75rem; }
+  .ui-seg label { min-height: 1.75rem; padding: 0.25rem 0.5rem; }
+}
+/* Tablets in portrait: the admin rail is hidden up to 1024px, so keep
+   reading measure comfortable instead of stretching rows edge to edge. */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .admin-ui main > div { max-width: 900px; margin-inline: auto; }
+}
+.admin-ui main { overflow-wrap: break-word; }
+.admin-ui main button, .admin-ui main a { -webkit-tap-highlight-color: transparent; }
+.admin-ui main button, .admin-ui main select, .admin-ui main input { touch-action: manipulation; }
+.admin-ui main p { line-height: 1.55; }
 .admin-ui main th { text-transform: none; letter-spacing: 0; }
 .admin-ui main td { font-variant-numeric: tabular-nums; }
-.admin-ui main .card-hover { transition: border-color 160ms, background-color 160ms; }
-.admin-ui main .card-hover:hover { transform: none; box-shadow: none; border-color: hsl(var(--border)); }
-.admin-ui :focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+.admin-ui main label { font-size: 0.8125rem; font-weight: 500; }
+.admin-ui main small { font-size: 0.75rem; }
+.admin-ui .tabular { font-variant-numeric: tabular-nums; }
+
+/* Panels: one radius everywhere without fighting status-colour borders. */
+.admin-ui main :where(.bg-card.border, .border.bg-card) { border-radius: 0.875rem; }
+
+/* Tables: hairline rows, quiet uppercase header, no zebra. */
+.admin-ui main table { border-collapse: collapse; width: 100%; }
+.admin-ui main .overflow-x-auto { -webkit-overflow-scrolling: touch; }
+.admin-ui main thead { background-color: hsl(var(--admin-surface-sunken)); }
+.admin-ui main thead th {
+  background-color: hsl(var(--admin-surface-sunken));
+  color: hsl(var(--muted-foreground));
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+  padding-top: 0.625rem;
+  padding-bottom: 0.625rem;
+  white-space: nowrap;
+  border-bottom: 1px solid hsl(var(--admin-line-strong));
+}
+.admin-ui main tbody > tr { border-top-width: 0; }
+.admin-ui main tbody td {
+  border-bottom: 1px solid hsl(var(--admin-line));
+  vertical-align: middle;
+}
+.admin-ui main tbody > tr:last-child > td { border-bottom: 0; }
+/* Long ids, emails and codes wrap instead of pushing a table sideways. */
+.admin-ui main td { overflow-wrap: anywhere; }
+/* Wide data tables keep readable columns and scroll inside their own wrapper
+   instead of squeezing eight columns into a phone width. */
+@media (max-width: 767px) {
+  .admin-ui main table:has(thead tr > th:nth-child(4)) { min-width: 40rem; }
+}
+.admin-ui main tbody > tr:hover { background-color: hsl(var(--muted) / 0.55); }
+/* Legacy utility greens map onto the single brand green so status text agrees. */
+.admin-ui main .text-green-500,
+.admin-ui main .text-green-600,
+.admin-ui main .text-green-700,
+.admin-ui main .text-emerald-500,
+.admin-ui main .text-emerald-600,
+.admin-ui main .text-emerald-700 { color: hsl(var(--primary)); }
+.dark .admin-ui main .text-green-500,
+.dark .admin-ui main .text-green-600,
+.dark .admin-ui main .text-green-700,
+.dark .admin-ui main .text-emerald-500,
+.dark .admin-ui main .text-emerald-600,
+.dark .admin-ui main .text-emerald-700 { color: hsl(148 46% 68%); }
+.admin-ui main tfoot td { border-top: 1px solid hsl(var(--admin-line-strong)); font-variant-numeric: tabular-nums; }
+.admin-ui main table .rounded-full { font-variant-numeric: tabular-nums; }
+
+/* Form controls: identical height, radius, focus ring on every page. */
+.admin-ui main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+.admin-ui main select,
+.admin-ui main textarea {
+  background-color: hsl(var(--card));
+  border-color: hsl(var(--input));
+  border-radius: 0.625rem;
+  color: hsl(var(--foreground));
+  font-size: 0.84375rem;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+.admin-ui main input,
+.admin-ui main select,
+.admin-ui main textarea { min-width: 0; max-width: 100%; }
+.admin-ui main input[type="date"],
+.admin-ui main input[type="datetime-local"],
+.admin-ui main input[type="time"],
+.admin-ui main input[type="month"] { width: 100%; }
+.admin-ui main input::placeholder,
+.admin-ui main textarea::placeholder { color: hsl(var(--muted-foreground) / 0.9); }
+.admin-ui main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
+.admin-ui main select:focus,
+.admin-ui main textarea:focus {
+  outline: none;
+  border-color: hsl(var(--primary) / 0.65);
+  box-shadow: 0 0 0 3px hsl(var(--primary) / 0.12);
+}
+.admin-ui main select {
+  appearance: none;
+  padding-right: 2.25rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236b7a72' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+}
+.admin-ui main input[type="checkbox"],
+.admin-ui main input[type="radio"] {
+  accent-color: hsl(var(--primary));
+  width: 1rem;
+  height: 1rem;
+  border-radius: 0.25rem;
+  cursor: pointer;
+}
+.admin-ui main button:not(:disabled) { transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease, opacity 140ms ease; }
+.admin-ui main button:not(:disabled):active { transform: translateY(0.5px); }
+.admin-ui main :focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+
+/* Reusable admin atoms */
+.admin-ui .kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding-inline: 0.25rem;
+  border: 1px solid hsl(var(--admin-line-strong));
+  border-radius: 0.375rem;
+  background: hsl(var(--card));
+  color: hsl(var(--muted-foreground));
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1;
+}
+.admin-ui .hairline { border-color: hsl(var(--admin-line)); }
+.admin-ui .panel-shadow { box-shadow: var(--admin-shadow); }
+
+/* Quiet, purposeful motion. Everything here is disabled by the
+   reduced-motion block at the end of this file. */
+.admin-ui .page-enter { animation: fade-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.admin-ui .stagger > * { animation: fade-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.admin-ui .stagger > *:nth-child(2) { animation-delay: 40ms; }
+.admin-ui .stagger > *:nth-child(3) { animation-delay: 80ms; }
+.admin-ui .stagger > *:nth-child(4) { animation-delay: 120ms; }
+.admin-ui .stagger > *:nth-child(5) { animation-delay: 160ms; }
+.admin-ui .stagger > *:nth-child(6) { animation-delay: 200ms; }
+.admin-ui .chart-draw path.recharts-area-area { animation: fade-in 420ms ease-out both; }
+/* The legacy soft shadow is replaced by the quieter token shadow. */
+.admin-ui main .shadow-soft,
+.admin-ui main .shadow-lg { box-shadow: var(--admin-shadow); }
+.admin-ui main .shadow-xl { box-shadow: 0 18px 40px -18px hsl(158 25% 10% / 0.28), 0 2px 6px hsl(158 25% 10% / 0.06); }
+.dark .admin-ui main .shadow-xl { box-shadow: 0 18px 40px -18px hsl(0 0% 0% / 0.7), 0 2px 6px hsl(0 0% 0% / 0.35); }
+
+/* ------------------------------------------------------------------
+   UI Peak segmented control (MIT, uipeak.io) adapted to Milkey tokens.
+   Real radio inputs underneath; the marker is CSS-only, so keyboard
+   navigation and screen readers work without JavaScript.
+------------------------------------------------------------------- */
+.ui-seg {
+  --ui-seg-pad: 3px;
+  --ui-seg-n: 2;
+  --ui-seg-i: 0;
+  position: relative;
+  isolation: isolate;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  padding: var(--ui-seg-pad);
+  border-radius: 0.625rem;
+  background: hsl(var(--muted));
+  box-shadow: inset 0 0 0 1px hsl(var(--admin-line));
+  color: hsl(var(--muted-foreground));
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.2;
+}
+.ui-seg[data-block] { display: grid; width: 100%; }
+.ui-seg label {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  min-height: 1.875rem;
+  padding: 0.25rem 0.75rem;
+  border-radius: 0.5rem;
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 160ms ease;
+  white-space: nowrap;
+}
+.ui-seg input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+.ui-seg label:has(input:focus-visible) { outline: 2px solid hsl(var(--ring)); outline-offset: 1px; }
+.ui-seg label:hover:not(:has(input:checked)) { color: hsl(var(--foreground)); }
+.ui-seg label:has(input:checked) { color: hsl(var(--primary)); font-weight: 600; }
+@property --ui-seg-a { syntax: "<number>"; inherits: true; initial-value: 0; }
+@property --ui-seg-b { syntax: "<number>"; inherits: true; initial-value: 1; }
+.ui-seg {
+  --ui-seg-a: var(--ui-seg-i);
+  --ui-seg-b: calc(var(--ui-seg-i) + 1);
+  transition: --ui-seg-a 280ms cubic-bezier(0.16, 1, 0.3, 1), --ui-seg-b 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.ui-seg::before {
+  --ui-seg-w: calc((100% - 2 * var(--ui-seg-pad)) / var(--ui-seg-n));
+  content: "";
+  position: absolute;
+  z-index: 0;
+  top: var(--ui-seg-pad);
+  bottom: var(--ui-seg-pad);
+  left: max(var(--ui-seg-pad), calc(var(--ui-seg-pad) + var(--ui-seg-w) * var(--ui-seg-a)));
+  right: max(var(--ui-seg-pad), calc(var(--ui-seg-pad) + var(--ui-seg-w) * (var(--ui-seg-n) - var(--ui-seg-b))));
+  border-radius: 0.5rem;
+  background: hsl(var(--card));
+  box-shadow: 0 1px 2px hsl(158 25% 12% / 0.08), inset 0 0 0 1px hsl(var(--admin-line));
+}
+.ui-seg:has(> label:nth-child(3)) { --ui-seg-n: 3; }
+.ui-seg:has(> label:nth-child(4)) { --ui-seg-n: 4; }
+.ui-seg:has(> label:nth-child(5)) { --ui-seg-n: 5; }
+.ui-seg:has(> label:nth-child(2) input:checked) { --ui-seg-i: 1; }
+.ui-seg:has(> label:nth-child(3) input:checked) { --ui-seg-i: 2; }
+.ui-seg:has(> label:nth-child(4) input:checked) { --ui-seg-i: 3; }
+.ui-seg:has(> label:nth-child(5) input:checked) { --ui-seg-i: 4; }
+.ui-seg:not(:has(input:checked))::before { opacity: 0; }
+
+/* Motion preferences */
 @media (prefers-reduced-motion: reduce) {
   .admin-ui *, .admin-ui *::before, .admin-ui *::after {
     animation-duration: 0.01ms !important;
@@ -192,4 +469,5 @@ body {
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
   }
+  .ui-seg, .ui-seg::before { transition: none; }
 }

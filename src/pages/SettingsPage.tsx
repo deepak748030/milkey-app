@@ -7,6 +7,7 @@ import {
     EyeOff,
 } from 'lucide-react'
 import { cn } from '../lib/utils'
+import { Segmented } from '../components/ui/segmented'
 import { useAuth } from '../context/AuthContext'
 import {
     updateAdminProfile,
@@ -113,24 +114,22 @@ export function SettingsPage() {
                 <p className="text-sm sm:text-base text-muted-foreground">Manage your account settings and preferences</p>
             </div>
 
-            {/* Tabs */}
-            <div className="flex gap-1 sm:gap-2 border-b border-border pb-2 overflow-x-auto">
-                {tabs.map((tab) => (
-                    <button
-                        key={tab.id}
-                        onClick={() => setActiveTab(tab.id)}
-                        className={cn(
-                            'flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 rounded-t-lg transition-colors text-sm sm:text-base whitespace-nowrap',
-                            activeTab === tab.id
-                                ? 'bg-primary text-primary-foreground'
-                                : 'text-muted-foreground hover:text-foreground hover:bg-muted'
-                        )}
-                    >
-                        <tab.icon className="w-4 h-4" />
-                        <span className="hidden sm:inline">{tab.label}</span>
-                    </button>
-                ))}
-            </div>
+            {/* Section switch */}
+            <Segmented
+                label="Settings section"
+                name="settings-section"
+                value={activeTab}
+                onChange={(value) => setActiveTab(value as TabType)}
+                options={tabs.map((tab) => ({
+                    value: tab.id,
+                    label: (
+                        <span className="inline-flex items-center gap-1.5">
+                            <tab.icon className="h-3.5 w-3.5" aria-hidden="true" />
+                            {tab.label}
+                        </span>
+                    ),
+                }))}
+            />
 
             {/* Profile Tab */}
             {activeTab === 'profile' && (
