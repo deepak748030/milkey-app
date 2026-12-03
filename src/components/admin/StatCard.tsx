@@ -1,14 +1,61 @@
 import { cn } from '../../lib/utils'
-import { ArrowUpRight, ArrowDownRight } from 'lucide-react'
+import { RiArrowRightDownLine, RiArrowRightUpLine } from '@remixicon/react'
 
-export function StatCard({ title, value, icon: Icon, prefix='', suffix='', trend, subValue, isLoading }: { title: string; value: any; icon: any; color: string; prefix?: string; suffix?: string; trend?: number; subValue?: string; isLoading?: boolean }) {
-  if (isLoading) return <div className="bg-card border rounded-lg p-5"><div className="h-3 w-20 skeleton rounded" /><div className="h-7 w-16 skeleton rounded mt-3" /></div>
+type StatCardProps = {
+  title: string
+  value: any
+  icon: React.ElementType
+  color?: string
+  prefix?: string
+  suffix?: string
+  trend?: number
+  subValue?: string
+  isLoading?: boolean
+}
+
+/** Compact KPI tile. The `color` prop is accepted for compatibility; the admin
+ *  theme keeps one accent so the dashboard stays calm. */
+export function StatCard({ title, value, icon: Icon, prefix = '', suffix = '', trend, subValue, isLoading }: StatCardProps) {
+  if (isLoading) {
+    return (
+      <div className="min-w-0 rounded-[14px] border border-line bg-card p-3.5 shadow-hair sm:p-4">
+        <div className="skeleton h-3 w-24 rounded" />
+        <div className="skeleton mt-3 h-6 w-20 rounded" />
+        <div className="skeleton mt-2 h-3 w-28 rounded" />
+      </div>
+    )
+  }
+
   const display = typeof value === 'number' ? value.toLocaleString('en-IN') : value
+
   return (
-    <div className="bg-card border rounded-xl p-5">
-      <div className="flex items-start justify-between">
-        <div><p className="text-sm text-muted-foreground">{title}</p><p className="text-2xl font-semibold tabular-nums mt-3">{prefix}{display}{suffix}</p>{subValue && <p className="text-xs text-muted-foreground mt-1">{subValue}</p>}{trend !== undefined && <div className={cn('flex items-center gap-1 mt-2 text-xs font-medium', trend>=0?'text-green-500':'text-red-500')}>{trend>=0?<ArrowUpRight className="w-3 h-3"/>:<ArrowDownRight className="w-3 h-3"/>}{Math.abs(trend)}% from last</div>}</div>
-        <div className={'p-2 rounded-lg bg-muted text-muted-foreground'}><Icon className="w-5 h-5" /></div>
+    <div className="min-w-0 rounded-[14px] border border-line bg-card p-3.5 shadow-hair sm:p-4">
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-[12.5px] font-medium text-muted-foreground">{title}</p>
+        <Icon className="h-4 w-4 shrink-0 text-muted-foreground/80" aria-hidden="true" />
+      </div>
+      <p className="mt-1.5 break-words text-[21px] font-semibold leading-tight tracking-[-0.02em] tabular-nums text-foreground sm:text-[23px]">
+        {prefix}
+        {display}
+        {suffix}
+      </p>
+      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-muted-foreground">
+        {subValue ? <span>{subValue}</span> : null}
+        {trend !== undefined ? (
+          <span
+            className={cn(
+              'inline-flex items-center gap-0.5 font-medium tabular-nums',
+              trend >= 0 ? 'text-primary' : 'text-destructive'
+            )}
+          >
+            {trend >= 0 ? (
+              <RiArrowRightUpLine className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <RiArrowRightDownLine className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            {Math.abs(trend)}%
+          </span>
+        ) : null}
       </div>
     </div>
   )

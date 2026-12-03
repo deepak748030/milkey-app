@@ -1,340 +1,469 @@
-// Premium Admin Layout — Milkey unified Farmer+Collection + app logo, best icons
-import { useState, useEffect } from 'react'
-import { Outlet, NavLink, useLocation } from 'react-router-dom'
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
-  LayoutDashboard, Users, Image as ImageIcon, Menu, X, LogOut, ChevronLeft, ChevronRight, ChevronDown,
-  Settings, Milk, Droplets, ClipboardList, UserCheck, FileText, CreditCard, BarChart3, UserPlus, Banknote,
-  Wallet, Sun, Moon, Share2, BookOpen, Store, Smartphone, MessageCircle, Bell, Search, Shield, TrendingUp,
-  Layers, Gift, Landmark, HandCoins, NotebookText, HelpCircle, Video
-} from 'lucide-react'
+  RiArrowDownSLine,
+  RiArrowLeftSLine,
+  RiArrowRightSLine,
+  RiCloseLine,
+  RiDashboardLine,
+  RiDropLine,
+  RiMenuLine,
+  RiMoonLine,
+  RiPlantLine,
+  RiSearchLine,
+  RiStore2Line,
+  RiSunLine,
+} from '@remixicon/react'
 import { cn } from '../lib/utils'
-import { useAuth } from '../context/AuthContext'
 import milkeyLogo from '../assets/milkey-logo.png'
+import { CommandPalette } from './admin/CommandPalette'
+import { UserMenu } from './admin/UserMenu'
+import { getPageMeta, navGroups } from './admin/nav-config'
 
-const navSections = [
-  {
-    label: 'Overview',
-    items: [
-      { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
-      { to: '/dau', icon: TrendingUp, label: 'Analytics' },
-      { to: '/mrr', icon: Banknote, label: 'Revenue' },
-    ]
-  },
-  {
-    label: 'Business',
-    items: [
-      { to: '/users', icon: Users, label: 'Users' },
-      { to: '/admin-orders', icon: ClipboardList, label: 'Orders' },
-      { to: '/product-management', icon: Layers, label: 'Products' },
-      { to: '/banners', icon: ImageIcon, label: 'Banners' },
-      { to: '/ads', icon: ImageIcon, label: 'Login Ads' },
-      { to: '/faqs', icon: HelpCircle as any, label: 'FAQs' },
-      { to: '/videos', icon: Video as any, label: 'Videos' },
-    ]
-  },
+const COLLAPSE_KEY = 'admin_sidebar_collapsed'
+
+const bottomNav = [
+  { to: '/', icon: RiDashboardLine, label: 'Home' },
+  { to: '/farmers', icon: RiPlantLine, label: 'Farmers' },
+  { to: '/collection-data', icon: RiDropLine, label: 'Collections' },
+  { to: '/selling-entries', icon: RiStore2Line, label: 'Selling' },
 ]
 
-// ✅ Unified Farmer — single Farmer for Collection + Register
-const farmerCollectionItems = [
-  { to: '/farmers', icon: Users, label: 'Farmers' },
-  { to: '/collection-data', icon: Milk, label: 'Collections' },
-  { to: '/collection-report', icon: BarChart3, label: 'Collection Report' },
-  { to: '/register-advances', icon: Landmark, label: 'Advances' },
-  { to: '/register-payments', icon: HandCoins, label: 'Payments' },
-]
-const sellingItems = [
-  { to: '/selling-members', icon: UserCheck, label: 'Customers' },
-  { to: '/selling-entries', icon: NotebookText, label: 'Entries' },
-  { to: '/selling-payments', icon: CreditCard, label: 'Payments' },
-  { to: '/selling-report', icon: BarChart3, label: 'Report' },
-]
-const financeItems = [
-  { to: '/subscriptions', icon: Gift, label: 'Plans' },
-  { to: '/active-subscriptions', icon: UserCheck, label: 'Active Subs' },
-  { to: '/withdrawals', icon: Wallet, label: 'Withdrawals' },
-]
-const systemItems = [
-  { to: '/custom-forms', icon: FileText, label: 'Custom Forms' },
-  { to: '/social-links', icon: Share2, label: 'Social Links' },
-  { to: '/notifications', icon: Bell, label: 'Notifications' },
-  { to: '/app-version', icon: Smartphone, label: 'App Version' },
-  { to: '/payment-settings', icon: CreditCard, label: 'Payment' },
-  { to: '/whatsapp-settings', icon: MessageCircle, label: 'WhatsApp' },
-  { to: '/settings', icon: Settings, label: 'Settings' },
-]
-
-function NavItem({ to, icon: Icon, label, collapsed, active, onClick }: any) {
+function BrandMark({ collapsed }: { collapsed: boolean }) {
   return (
-    <NavLink
-      to={to}
-      onClick={onClick}
-      className={cn(
-        "flex min-h-9 items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors group relative",
-        collapsed ? "justify-center px-2" : "",
-        active
-          ? "bg-secondary text-secondary-foreground"
-          : "text-sidebar-foreground hover:bg-sidebar-hover hover:text-foreground"
-      )}
-      title={collapsed ? label : undefined}
-    >
-      <Icon className={cn("w-[18px] h-[18px] shrink-0", active ? "text-secondary-foreground" : "text-sidebar-muted group-hover:text-foreground")} />
-      {!collapsed && <span className="truncate flex-1 text-sm">{label}</span>}
-    </NavLink>
-  )
-}
-
-function CollapsibleSection({ label, icon: Icon, items, collapsed, pathname, onNavigate }: any) {
-  const isActive = items.some((i:any)=> pathname===i.to)
-  const [open, setOpen] = useState(isActive)
-  useEffect(()=> { if(isActive) setOpen(true)}, [isActive])
-
-  if (collapsed) {
-    return (
-      <div className="space-y-1 py-2">
-        {items.map((it:any)=>(
-          <NavItem key={it.to} {...it} collapsed={collapsed} active={pathname===it.to} onClick={onNavigate} />
-        ))}
-      </div>
-    )
-  }
-
-  return (
-    <div className="space-y-1">
-      <button
-        onClick={()=>setOpen(!open)}
-        aria-expanded={open}
-        className={cn("w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors",
-          isActive ? "text-foreground" : "text-sidebar-muted hover:text-foreground hover:bg-sidebar-hover"
-        )}
-      >
-        <Icon className={cn("w-[18px] h-[18px] shrink-0", isActive && "text-primary")} />
-        <span className="flex-1 text-left text-sm">{label}</span>
-        <ChevronDown className={cn("w-4 h-4 text-sidebar-muted transition-transform", open ? "rotate-0" : "-rotate-90")} />
-      </button>
-      {open && (
-        <div className="ml-3 pl-3 border-l border-sidebar-border space-y-1 py-1 animate-fade-in">
-          {items.map((it:any)=>(
-            <NavLink key={it.to} to={it.to} onClick={onNavigate}
-              className={cn("flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] transition-colors",
-                pathname===it.to ? "bg-secondary text-secondary-foreground font-medium" : "text-sidebar-foreground hover:bg-sidebar-hover hover:text-foreground"
-              )}
-            >
-              <it.icon className="w-4 h-4 shrink-0" />
-              <span className="truncate">{it.label}</span>
-            </NavLink>
-          ))}
-        </div>
-      )}
+    <div className={cn('flex items-center gap-2.5', collapsed && 'justify-center')}>
+      <img
+        src={milkeyLogo}
+        alt="Milkey"
+        className="h-8 w-8 shrink-0 rounded-[9px] object-cover ring-1 ring-line"
+      />
+      {!collapsed ? (
+        <span className="min-w-0">
+          <span className="block truncate text-[14.5px] font-semibold leading-tight tracking-[-0.01em] text-foreground">
+            Milkey
+          </span>
+          <span className="block truncate text-[11px] leading-tight text-muted-foreground">
+            Dairy operations
+          </span>
+        </span>
+      ) : null}
     </div>
   )
 }
 
-export function DashboardLayout() {
-  const [collapsed, setCollapsed] = useState(false)
-  const [mobileOpen, setMobileOpen] = useState(false)
-  const [isDark, setIsDark] = useState(()=> localStorage.getItem('theme')==='dark')
-  const { admin, logout } = useAuth()
-  const location = useLocation()
+function NavItem({
+  to,
+  label,
+  icon: Icon,
+  collapsed,
+  onNavigate,
+}: {
+  to: string
+  label: string
+  icon: React.ElementType
+  collapsed: boolean
+  onNavigate?: () => void
+}) {
+  return (
+    <NavLink
+      to={to}
+      end={to === '/'}
+      onClick={onNavigate}
+      title={collapsed ? label : undefined}
+      className={({ isActive }) =>
+        cn(
+          'group relative flex min-h-[38px] items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-[13px] leading-5 transition-colors lg:min-h-0 lg:py-[7px]',
+          collapsed && 'justify-center px-0',
+          isActive
+            ? 'bg-sidebar-active font-semibold text-sidebar-active-foreground'
+            : 'font-medium text-sidebar-foreground/85 hover:bg-sidebar-hover hover:text-sidebar-foreground'
+        )
+      }
+    >
+      {({ isActive }) => (
+        <>
+          {isActive ? (
+            <span
+              className="absolute bottom-1.5 left-0 top-1.5 w-[2.5px] rounded-full bg-primary"
+              aria-hidden="true"
+            />
+          ) : null}
+          <Icon
+            className={cn(
+              'h-[18px] w-[18px] shrink-0 lg:h-[17px] lg:w-[17px]',
+              isActive ? 'text-primary' : 'text-sidebar-muted group-hover:text-sidebar-foreground'
+            )}
+            aria-hidden="true"
+          />
+          {!collapsed ? <span className="min-w-0 flex-1 truncate">{label}</span> : null}
+        </>
+      )}
+    </NavLink>
+  )
+}
 
-  useEffect(()=> {
-    if (isDark) { document.documentElement.classList.add('dark'); localStorage.setItem('theme','dark') }
-    else { document.documentElement.classList.remove('dark'); localStorage.setItem('theme','light') }
+function PageFallback() {
+  return (
+    <div className="space-y-4" aria-busy="true">
+      <div className="skeleton h-6 w-40 rounded" />
+      <div className="skeleton h-3.5 w-64 rounded" />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, index) => (
+          <div key={index} className="rounded-[14px] border border-line bg-card p-4">
+            <div className="skeleton h-3 w-20 rounded" />
+            <div className="skeleton mt-3 h-6 w-24 rounded" />
+          </div>
+        ))}
+      </div>
+      <div className="skeleton h-64 rounded-[14px]" />
+      <span className="sr-only">Loading page…</span>
+    </div>
+  )
+}
+
+function BottomNav({ onMore }: { onMore: () => void }) {
+  return (
+    <nav
+      aria-label="Primary"
+      className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
+    >
+      <div className="flex items-stretch">
+        {bottomNav.map((item) => (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            end={item.to === '/'}
+            className={({ isActive }) =>
+              cn(
+                'relative flex flex-1 flex-col items-center gap-1 px-1 py-2 text-[10px] font-medium leading-none transition-colors',
+                isActive ? 'text-primary' : 'text-muted-foreground'
+              )
+            }
+          >
+            {({ isActive }) => (
+              <>
+                <span
+                  className={cn(
+                    'absolute left-1/2 top-0 h-[2px] w-7 -translate-x-1/2 rounded-full transition-opacity',
+                    isActive ? 'bg-primary opacity-100' : 'opacity-0'
+                  )}
+                  aria-hidden="true"
+                />
+                <item.icon className="h-[20px] w-[20px]" aria-hidden="true" />
+                <span className="max-w-full truncate">{item.label}</span>
+              </>
+            )}
+          </NavLink>
+        ))}
+        <button
+          type="button"
+          onClick={onMore}
+          className="flex flex-1 flex-col items-center gap-1 px-1 py-2 text-[10px] font-medium leading-none text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <RiMenuLine className="h-[20px] w-[20px]" aria-hidden="true" />
+          <span className="max-w-full truncate">More</span>
+        </button>
+      </div>
+    </nav>
+  )
+}
+
+export function DashboardLayout() {
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSE_KEY) === '1')
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [isDark, setIsDark] = useState(() => localStorage.getItem('theme') === 'dark')
+  const location = useLocation()
+  const navigate = useNavigate()
+  const pathname = location.pathname
+  const pageMeta = useMemo(() => getPageMeta(pathname), [pathname])
+
+  const activeGroupId = useMemo(() => {
+    const group = navGroups.find((entry) =>
+      entry.items.some((item) => item.to === pathname || (pathname === '/purchase' && item.to === '/collection-data'))
+    )
+    return group?.id ?? 'overview'
+  }, [pathname])
+
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => ({
+    overview: true,
+    [activeGroupId]: true,
+  }))
+
+  useEffect(() => {
+    setOpenGroups((current) => ({ ...current, [activeGroupId]: true }))
+  }, [activeGroupId])
+
+  useEffect(() => {
+    setMobileOpen(false)
+  }, [pathname])
+
+  useEffect(() => {
+    localStorage.setItem(COLLAPSE_KEY, collapsed ? '1' : '0')
+  }, [collapsed])
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDark)
+    localStorage.setItem('theme', isDark ? 'dark' : 'light')
   }, [isDark])
 
-  const closeMobile = () => setMobileOpen(false)
+  useEffect(() => {
+    if (!mobileOpen) return
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = previous
+    }
+  }, [mobileOpen])
 
-  const pathname = location.pathname
-  const pageTitle: string = (() => {
-    const all: any[] = [...navSections.flatMap(s=>s.items as any), ...farmerCollectionItems, ...sellingItems, ...financeItems, ...systemItems]
-    const found = all.find((i:any)=>i.to===pathname)
-    if (found) return found.label as string
-    if (pathname==='/') return 'Dashboard'
-    return pathname.replace('/','').replace(/-/g,' ').replace(/\b\w/g,c=>c.toUpperCase())
-  })()
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setPaletteOpen((open) => !open)
+      }
+      if (event.key === 'Escape') {
+        setMobileOpen(false)
+        setPaletteOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  const toggleGroup = useCallback((id: string) => {
+    setOpenGroups((current) => ({ ...current, [id]: !current[id] }))
+  }, [])
+
+  const closeMobile = useCallback(() => setMobileOpen(false), [])
 
   return (
-    <div className="admin-ui min-h-screen flex bg-background">
-      {/* Mobile overlay */}
-      {mobileOpen && <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-40 lg:hidden" onClick={closeMobile} />}
+    <div className="admin-ui min-h-screen bg-background text-foreground">
+      <a
+        href="#admin-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[70] focus:rounded-lg focus:border focus:border-line focus:bg-card focus:px-3 focus:py-2 focus:text-[13px] focus:font-medium focus:shadow-pop"
+      >
+        Skip to content
+      </a>
 
-      {/* Sidebar */}
-      <aside className={cn(
-        "fixed inset-y-0 left-0 z-50 flex flex-col bg-sidebar border-r border-sidebar-border transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:shrink-0",
-        collapsed ? "w-[72px]" : "w-[264px]",
-        mobileOpen ? "translate-x-0 shadow-large" : "-translate-x-full lg:translate-x-0"
-      )}>
-        {/* Logo — same as app (milkey-logo.png) */}
-        <div className={cn("h-[64px] flex items-center gap-3 px-4 border-b border-sidebar-border shrink-0", collapsed ? "justify-center px-2" : "justify-between")}>
-          {!collapsed ? (
-            <>
-              <div className="flex items-center gap-3 min-w-0">
-                <img src={milkeyLogo} alt="Milkey" className="w-9 h-9 rounded-xl object-cover shrink-0 shadow-sm ring-1 ring-border" />
-                <div className="min-w-0">
-                  <h1 className="text-base font-semibold leading-none tracking-tight">Milkey</h1>
-                  <p className="text-xs text-sidebar-muted font-medium">Admin Panel</p>
+      <div className="flex min-h-screen">
+        {mobileOpen ? (
+          <button
+            type="button"
+            aria-label="Close navigation"
+            onClick={closeMobile}
+            className="fixed inset-0 z-40 bg-foreground/30 backdrop-blur-[2px] animate-overlay-in lg:hidden"
+          />
+        ) : null}
+
+        <aside
+          className={cn(
+            'fixed inset-y-0 left-0 z-50 flex h-full w-[min(280px,86vw)] shrink-0 flex-col border-r border-sidebar-border bg-sidebar',
+            'transition-[transform,width] duration-200 ease-spring will-change-transform',
+            'lg:sticky lg:top-0 lg:h-screen lg:translate-x-0',
+            collapsed ? 'lg:w-[76px]' : 'lg:w-[264px]',
+            mobileOpen ? 'translate-x-0 visible shadow-pop' : '-translate-x-full invisible lg:visible'
+          )}
+        >
+          <div
+            className={cn(
+              'flex h-[60px] shrink-0 items-center gap-2 border-b border-sidebar-border',
+              collapsed ? 'justify-center px-2' : 'justify-between px-3'
+            )}
+          >
+            <button
+              type="button"
+              onClick={() => (collapsed ? setCollapsed(false) : navigate('/'))}
+              className="min-w-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              title={collapsed ? 'Expand sidebar' : 'Milkey dashboard home'}
+            >
+              <BrandMark collapsed={collapsed} />
+            </button>
+            <div className="flex items-center gap-1">
+              {!collapsed ? (
+                <button
+                  type="button"
+                  onClick={() => setCollapsed(true)}
+                  aria-label="Collapse sidebar"
+                  title="Collapse sidebar"
+                  className="hidden h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-hover hover:text-foreground lg:flex"
+                >
+                  <RiArrowLeftSLine className="h-4 w-4" aria-hidden="true" />
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={closeMobile}
+                aria-label="Close menu"
+                className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-hover hover:text-foreground lg:hidden"
+              >
+                <RiCloseLine className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <nav aria-label="Admin sections" className="no-scrollbar flex-1 overscroll-contain overflow-y-auto overflow-x-hidden px-2.5 py-3">
+            {navGroups.map((group) => {
+              const isGroupActive = group.id === activeGroupId
+              const isOpen = collapsed || group.alwaysOpen || openGroups[group.id]
+              return (
+                <div key={group.id} className="pb-1">
+                  {collapsed ? (
+                    group.id === 'overview' ? null : (
+                      <div className="flex justify-center py-1.5" title={group.label}>
+                        <group.icon className="h-3.5 w-3.5 text-sidebar-muted/60" aria-hidden="true" />
+                      </div>
+                    )
+                  ) : group.alwaysOpen ? (
+                    <p
+                      className={cn(
+                        'px-2.5 pb-1 pt-2.5 text-[10.5px] font-semibold uppercase tracking-[0.075em]',
+                        isGroupActive ? 'text-foreground' : 'text-sidebar-muted'
+                      )}
+                    >
+                      {group.label}
+                    </p>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => toggleGroup(group.id)}
+                      aria-expanded={isOpen}
+                      aria-controls={`nav-group-${group.id}`}
+                      className={cn(
+                        'flex w-full items-center gap-1 rounded-md px-2.5 pb-1 pt-2.5 text-[10.5px] font-semibold uppercase tracking-[0.075em] transition-colors hover:text-foreground',
+                        isGroupActive ? 'text-foreground' : 'text-sidebar-muted'
+                      )}
+                    >
+                      <span className="flex-1 text-left">{group.label}</span>
+                      <RiArrowDownSLine
+                        className={cn('h-3.5 w-3.5 text-sidebar-muted transition-transform duration-150', !isOpen && '-rotate-90')}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  )}
+
+                  {isOpen ? (
+                    <div id={`nav-group-${group.id}`} className="space-y-0.5">
+                      {group.items.map((item) => (
+                        <NavItem
+                          key={item.to}
+                          to={item.to}
+                          label={item.label}
+                          icon={item.icon}
+                          collapsed={collapsed}
+                          onNavigate={closeMobile}
+                        />
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              )
+            })}
+          </nav>
+
+          <div className="shrink-0 border-t border-sidebar-border p-2">
+            {collapsed ? (
+              <div className="flex flex-col items-center gap-1 py-0.5">
+                <UserMenu placement="up" iconOnly />
+                <button
+                  type="button"
+                  onClick={() => setCollapsed(false)}
+                  aria-label="Expand sidebar"
+                  title="Expand sidebar"
+                  className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-hover hover:text-foreground"
+                >
+                  <RiArrowRightSLine className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            ) : (
+              <UserMenu placement="up" />
+            )}
+          </div>
+        </aside>
+
+        <div className="flex min-w-0 flex-1 flex-col lg:h-screen lg:overflow-hidden">
+          <header className="sticky top-0 z-30 shrink-0 border-b border-line bg-card/90 backdrop-blur-md">
+            <div className="mx-auto flex h-[60px] w-full max-w-[1480px] items-center gap-2 px-3 sm:px-5 lg:px-8">
+              <button
+                type="button"
+                onClick={() => setMobileOpen(true)}
+                aria-label="Open navigation"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground lg:hidden"
+              >
+                <RiMenuLine className="h-5 w-5" aria-hidden="true" />
+              </button>
+
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <div className="hidden min-w-0 items-center gap-1.5 text-[12.5px] lg:flex">
+                  {pageMeta.group ? (
+                    <>
+                      <span className="truncate text-muted-foreground">{pageMeta.group}</span>
+                      <span className="text-line-strong" aria-hidden="true">/</span>
+                    </>
+                  ) : null}
+                  <span className="truncate font-semibold text-foreground">{pageMeta.title}</span>
+                </div>
+                <div className="flex min-w-0 items-center gap-2 lg:hidden">
+                  <img src={milkeyLogo} alt="" className="h-6 w-6 rounded-md object-cover ring-1 ring-line" />
+                  <span className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">
+                    {pageMeta.title}
+                  </span>
                 </div>
               </div>
-              <button onClick={()=>setCollapsed(true)} aria-label="Collapse sidebar" className="hidden lg:flex w-8 h-8 items-center justify-center rounded-lg hover:bg-sidebar-hover text-sidebar-muted hover:text-foreground transition-colors">
-                <ChevronLeft className="w-4 h-4" />
+
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                className="hidden h-9 w-[248px] items-center gap-2 rounded-lg border border-line bg-surface-sunken px-2.5 text-[12.5px] text-muted-foreground transition-colors hover:border-line-strong hover:bg-card hover:text-foreground md:flex xl:w-[300px]"
+                aria-label="Search pages (Command or Control K)"
+              >
+                <RiSearchLine className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="flex-1 truncate text-left">Search pages…</span>
+                <span className="flex items-center gap-0.5">
+                  <kbd className="kbd">⌘</kbd>
+                  <kbd className="kbd">K</kbd>
+                </span>
               </button>
-              <button onClick={closeMobile} aria-label="Close menu" className="lg:hidden w-8 h-8 flex items-center justify-center rounded-lg hover:bg-sidebar-hover"><X className="w-5 h-5" /></button>
-            </>
-          ) : (
-            <img src={milkeyLogo} alt="Milkey" className="w-9 h-9 rounded-xl object-cover shadow-sm ring-1 ring-border" />
-          )}
-        </div>
 
-        {/* Scrollable nav */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden no-scrollbar px-3 py-4 space-y-6">
-          {/* Quick action when expanded */}
-          {!collapsed && (
-            <div className="mx-1 rounded-lg border border-sidebar-border bg-sidebar-hover p-3">
-              <p className="text-xs font-medium text-sidebar-muted">Quick start</p>
-              <p className="mt-1 text-sm font-medium leading-snug text-sidebar-foreground">Manage your dairy<br/>operations efficiently</p>
-            </div>
-          )}
-
-          {navSections.map(section=>(
-            <div key={section.label} className="space-y-2">
-              {!collapsed && <p className="px-3 text-xs font-medium text-sidebar-muted">{section.label}</p>}
-              <div className="space-y-1">
-                {section.items.map(item=>(
-                  <NavItem key={item.to} {...item} collapsed={collapsed} active={pathname===item.to} onClick={closeMobile} />
-                ))}
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setPaletteOpen(true)}
+                  aria-label="Search pages"
+                  className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:hidden"
+                >
+                  <RiSearchLine className="h-[18px] w-[18px]" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsDark((value) => !value)}
+                  aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+                  title={isDark ? 'Light theme' : 'Dark theme'}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  {isDark ? <RiSunLine className="h-[18px] w-[18px]" aria-hidden="true" /> : <RiMoonLine className="h-[18px] w-[18px]" aria-hidden="true" />}
+                </button>
+                <span className="mx-1 hidden h-5 w-px bg-line sm:block" aria-hidden="true" />
+                <UserMenu placement="down" iconOnly />
               </div>
             </div>
-          ))}
+          </header>
 
-          <div className={cn("space-y-4", !collapsed && "border-t border-sidebar-border pt-4")}>
-            {!collapsed && <p className="px-3 text-xs font-medium text-sidebar-muted">Operations</p>}
-            {/* ✅ Single unified Farmer + Collection — icons premium */}
-            <CollapsibleSection label="Farmers & Collection" icon={Droplets} items={farmerCollectionItems} collapsed={collapsed} pathname={pathname} onNavigate={closeMobile} />
-            <CollapsibleSection label="Milk Selling" icon={Store} items={sellingItems} collapsed={collapsed} pathname={pathname} onNavigate={closeMobile} />
-            <CollapsibleSection label="Monetization" icon={CreditCard} items={financeItems} collapsed={collapsed} pathname={pathname} onNavigate={closeMobile} />
-            {!collapsed && <p className="px-3 text-xs font-medium text-sidebar-muted pt-2">System</p>}
-            <div className={collapsed ? "space-y-1" : "space-y-1"}>
-              {systemItems.slice(0,3).map(it=> <NavItem key={it.to} {...it} collapsed={collapsed} active={pathname===it.to} onClick={closeMobile} />)}
-              <CollapsibleSection label="System Suite" icon={Settings} items={systemItems.slice(3)} collapsed={collapsed} pathname={pathname} onNavigate={closeMobile} />
-            </div>
-          </div>
-
-          {!collapsed && (
-            <div className="mx-1 p-3 rounded-lg border border-sidebar-border bg-card">
-              <div className="flex items-center gap-2 text-xs font-medium">
-                <Shield className="w-3.5 h-3.5 text-primary" /> Secure & Compliant
-              </div>
-              <p className="text-xs text-muted-foreground mt-1 leading-relaxed">All data is encrypted. Audit logs enabled for admin actions.</p>
-            </div>
-          )}
-        </div>
-
-        {/* User */}
-        <div className="p-2.5 border-t border-sidebar-border bg-sidebar shrink-0">
-          {collapsed ? (
-            <div className="flex flex-col items-center gap-2">
-              <div className="w-8 h-8 rounded-full bg-primary text-white flex items-center justify-center text-sm font-semibold">
-                {admin?.name?.charAt(0)?.toUpperCase() || 'A'}
-              </div>
-              <button onClick={logout} className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-sidebar-hover text-sidebar-muted hover:text-destructive transition-colors" title="Logout">
-                <LogOut className="w-4 h-4" />
-              </button>
-            </div>
-          ) : (
-            <div className="flex items-center gap-3 px-2 py-2 rounded-lg hover:bg-sidebar-hover transition-colors">
-              <div className="w-9 h-9 rounded-full bg-primary flex items-center justify-center text-white font-semibold shrink-0">
-                {admin?.avatar ? <img src={admin.avatar} alt={admin.name} className="w-full h-full object-cover rounded-full" /> : admin?.name?.charAt(0)?.toUpperCase()}
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold truncate leading-none">{admin?.name || 'Admin'}</p>
-                <p className="text-xs text-sidebar-muted truncate">{admin?.role || 'Super Admin'}</p>
-              </div>
-              <button onClick={logout} className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-card border border-transparent hover:border-sidebar-border text-sidebar-muted hover:text-destructive transition-colors" title="Logout">
-                <LogOut className="w-4 h-4" />
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Expand button when collapsed (desktop) */}
-        {collapsed && (
-          <button onClick={()=>setCollapsed(false)} aria-label="Expand sidebar" className="hidden lg:flex absolute -right-3 top-20 w-6 h-6 bg-card border border-border rounded-full items-center justify-center shadow-soft hover:shadow-medium transition-shadow">
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
-        )}
-      </aside>
-
-      {/* Main */}
-      <div className="flex-1 min-w-0 flex flex-col lg:h-screen lg:overflow-hidden">
-        {/* Header */}
-        <header className="h-[64px] sticky top-0 z-30 bg-card border-b border-border flex items-center gap-3 px-4 lg:px-6 shrink-0">
-          <button onClick={()=>setMobileOpen(true)} aria-label="Open menu" className="lg:hidden w-9 h-9 flex items-center justify-center rounded-lg hover:bg-muted text-foreground">
-            <Menu className="w-5 h-5" />
-          </button>
-
-          <div className="flex items-center gap-3 min-w-0 flex-1">
-            <img src={milkeyLogo} alt="Milkey" className="hidden lg:block w-8 h-8 rounded-lg object-cover ring-1 ring-border" />
-            <div className="hidden lg:flex items-center gap-2 text-sm">
-              <span className="text-muted-foreground">Dashboard</span>
-              <span className="text-muted-foreground">/</span>
-              <span className="font-semibold">{pageTitle}</span>
-            </div>
-            <div className="lg:hidden font-semibold text-[15px] truncate">{pageTitle}</div>
-          </div>
-
-          <div className="hidden md:flex items-center gap-2 flex-1 max-w-md mx-4">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-              <input placeholder="Search users, orders, farmers..." className="w-full pl-9 pr-3 py-2 bg-muted border border-transparent focus:border-primary focus:bg-card rounded-lg text-sm placeholder:text-muted-foreground focus:outline-none transition-colors" />
-              <span className="absolute right-2 top-1/2 -translate-y-1/2 hidden lg:flex items-center gap-1 text-[10px] font-medium bg-card border border-border px-1.5 py-0.5 rounded-md text-muted-foreground">⌘ K</span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button aria-label="Notifications" className="relative w-9 h-9 flex items-center justify-center rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors">
-              <Bell className="w-[18px] h-[18px]" />
-              <span className="absolute top-1 right-1 w-2 h-2 bg-primary rounded-full ring-2 ring-card" />
-            </button>
-            <button aria-label="Search" className="w-9 h-9 flex items-center justify-center rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors md:hidden">
-              <Search className="w-[18px] h-[18px]" />
-            </button>
-            <button onClick={()=>setIsDark(!isDark)} className="w-9 h-9 flex items-center justify-center rounded-lg hover:bg-muted border border-border bg-card transition-colors" title={isDark?'Light mode':'Dark mode'}>
-              {isDark ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
-            </button>
-            <div className="hidden sm:flex items-center gap-2 pl-2 ml-1 border-l border-border">
-              <div className="text-right hidden lg:block">
-                <p className="text-sm font-semibold leading-none">{admin?.name}</p>
-                <p className="text-xs text-muted-foreground">{admin?.email || 'admin@milkey.com'}</p>
-              </div>
-              <div className="w-9 h-9 rounded-full bg-primary flex items-center justify-center text-white font-semibold text-sm">
-                {admin?.name?.charAt(0)?.toUpperCase() || 'M'}
+          <main id="admin-content" className="flex-1 overflow-y-auto bg-background">
+            <div className="mx-auto w-full max-w-[1480px] px-[6px] pb-24 pt-4 sm:px-5 sm:py-6 lg:px-8 lg:pb-12 lg:pt-7">
+              <div key={pathname} className="page-enter">
+                <Suspense fallback={<PageFallback />}>
+                  <Outlet />
+                </Suspense>
               </div>
             </div>
-          </div>
-        </header>
+          </main>
 
-        {/* Content */}
-        <main className="flex-1 overflow-y-auto bg-muted/30">
-          <div className="px-[6px] py-4 sm:p-4 lg:p-8 max-w-[1600px] mx-auto w-full">
-            <Outlet />
-          </div>
-        </main>
-
-        {/* Mobile bottom nav for primary actions (optional, hidden on lg) */}
-        <div className="lg:hidden fixed bottom-0 inset-x-0 bg-card border-t border-border px-2 py-2 flex items-center justify-around z-30 safe-area-pb">
-          {[
-            { to: '/', icon: LayoutDashboard, label: 'Home' },
-            { to: '/users', icon: Users, label: 'Users' },
-            { to: '/collection-data', icon: Droplets, label: 'Farmers' },
-            { to: '/banners', icon: ImageIcon, label: 'Banners' },
-            { to: '/settings', icon: Settings, label: 'More' },
-          ].map(it=> (
-            <NavLink key={it.to} to={it.to} className={({isActive})=> cn("flex flex-col items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors", isActive ? "text-primary bg-primary/10" : "text-muted-foreground")}>
-              <it.icon className="w-5 h-5" />
-              <span className="text-[11px]">{it.label}</span>
-            </NavLink>
-          ))}
+          <BottomNav onMore={() => setMobileOpen(true)} />
         </div>
       </div>
+
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
     </div>
   )
 }

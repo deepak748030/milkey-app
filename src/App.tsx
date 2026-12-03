@@ -1,43 +1,45 @@
 /// File: src/App.tsx
+import { lazy } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider } from './context/AuthContext'
 import { ProtectedRoute } from './components/ProtectedRoute'
 import { LoginPage } from './pages/LoginPage'
 import { DashboardLayout } from './components/DashboardLayout'
 import { DashboardPage } from './pages/DashboardPage'
-import { UsersPage } from './pages/UsersPage'
-import { Purchase } from './pages/Purchase'
-import { BannersPage } from './pages/BannersPage'
-import { SettingsPage } from './pages/SettingsPage'
 import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage'
-import { ProductsPage } from './pages/ProductsPage'
 import DeleteAccountPage from './pages/DeleteAccountPage'
-import { AdminOrdersPage } from './pages/AdminOrdersPage'
-import { SellingMembersPage } from './pages/SellingMembersPage'
-import { SellingEntriesPage } from './pages/SellingEntriesPage'
-import { SellingPaymentsPage } from './pages/SellingPaymentsPage'
-import { SellingReportPage } from './pages/SellingReportPage'
-import { RegisterFarmersPage } from './pages/RegisterFarmersPage'
-import { RegisterAdvancesPage } from './pages/RegisterAdvancesPage'
-import { RegisterPaymentsPage } from './pages/RegisterPaymentsPage'
-import { ProductManagementPage } from './pages/ProductManagementPage'
-import { SubscriptionsPage } from './pages/SubscriptionsPage'
-import { CustomFormsPage } from './pages/CustomFormsPage'
-import { ActiveSubscriptionsPage } from './pages/ActiveSubscriptionsPage'
-import { WithdrawalsPage } from './pages/WithdrawalsPage'
-import { SocialLinksPage } from './pages/SocialLinksPage'
-import { CollectionReportPage } from './pages/CollectionReportPage'
-import { CollectionFarmersPage } from './pages/CollectionFarmersPage'
-import { FarmersPage } from './pages/FarmersPage'
-import { FaqsPage } from './pages/FaqsPage'
-import { VideosPage } from './pages/VideosPage'
-import { AppVersionPage } from './pages/AppVersionPage'
-import { PaymentSettingsPage } from './pages/PaymentSettingsPage'
-import { WhatsappSettingsPage } from './pages/WhatsappSettingsPage'
-import { NotificationsPage } from './pages/NotificationsPage'
-import { MrrPage } from './pages/MrrPage'
-import { DauPage } from './pages/DauPage'
-import { AdPopupsPage } from './pages/AdPopupsPage'
+
+// Admin screens are loaded on demand so the first paint only ships the shell and
+// the dashboard. Same routes, same components — just split by page.
+const UsersPage = lazy(() => import('./pages/UsersPage').then((module) => ({ default: module.UsersPage })))
+const Purchase = lazy(() => import('./pages/Purchase').then((module) => ({ default: module.Purchase })))
+const BannersPage = lazy(() => import('./pages/BannersPage').then((module) => ({ default: module.BannersPage })))
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((module) => ({ default: module.SettingsPage })))
+const ProductsPage = lazy(() => import('./pages/ProductsPage').then((module) => ({ default: module.ProductsPage })))
+const AdminOrdersPage = lazy(() => import('./pages/AdminOrdersPage').then((module) => ({ default: module.AdminOrdersPage })))
+const SellingMembersPage = lazy(() => import('./pages/SellingMembersPage').then((module) => ({ default: module.SellingMembersPage })))
+const SellingEntriesPage = lazy(() => import('./pages/SellingEntriesPage').then((module) => ({ default: module.SellingEntriesPage })))
+const SellingPaymentsPage = lazy(() => import('./pages/SellingPaymentsPage').then((module) => ({ default: module.SellingPaymentsPage })))
+const SellingReportPage = lazy(() => import('./pages/SellingReportPage').then((module) => ({ default: module.SellingReportPage })))
+const RegisterAdvancesPage = lazy(() => import('./pages/RegisterAdvancesPage').then((module) => ({ default: module.RegisterAdvancesPage })))
+const RegisterPaymentsPage = lazy(() => import('./pages/RegisterPaymentsPage').then((module) => ({ default: module.RegisterPaymentsPage })))
+const ProductManagementPage = lazy(() => import('./pages/ProductManagementPage').then((module) => ({ default: module.ProductManagementPage })))
+const SubscriptionsPage = lazy(() => import('./pages/SubscriptionsPage').then((module) => ({ default: module.SubscriptionsPage })))
+const CustomFormsPage = lazy(() => import('./pages/CustomFormsPage').then((module) => ({ default: module.CustomFormsPage })))
+const ActiveSubscriptionsPage = lazy(() => import('./pages/ActiveSubscriptionsPage').then((module) => ({ default: module.ActiveSubscriptionsPage })))
+const WithdrawalsPage = lazy(() => import('./pages/WithdrawalsPage').then((module) => ({ default: module.WithdrawalsPage })))
+const SocialLinksPage = lazy(() => import('./pages/SocialLinksPage').then((module) => ({ default: module.SocialLinksPage })))
+const CollectionReportPage = lazy(() => import('./pages/CollectionReportPage').then((module) => ({ default: module.CollectionReportPage })))
+const FarmersPage = lazy(() => import('./pages/FarmersPage').then((module) => ({ default: module.FarmersPage })))
+const FaqsPage = lazy(() => import('./pages/FaqsPage').then((module) => ({ default: module.FaqsPage })))
+const VideosPage = lazy(() => import('./pages/VideosPage').then((module) => ({ default: module.VideosPage })))
+const AppVersionPage = lazy(() => import('./pages/AppVersionPage').then((module) => ({ default: module.AppVersionPage })))
+const PaymentSettingsPage = lazy(() => import('./pages/PaymentSettingsPage').then((module) => ({ default: module.PaymentSettingsPage })))
+const WhatsappSettingsPage = lazy(() => import('./pages/WhatsappSettingsPage').then((module) => ({ default: module.WhatsappSettingsPage })))
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage').then((module) => ({ default: module.NotificationsPage })))
+const MrrPage = lazy(() => import('./pages/MrrPage').then((module) => ({ default: module.MrrPage })))
+const DauPage = lazy(() => import('./pages/DauPage').then((module) => ({ default: module.DauPage })))
+const AdPopupsPage = lazy(() => import('./pages/AdPopupsPage').then((module) => ({ default: module.AdPopupsPage })))
 
 function App() {
     return (

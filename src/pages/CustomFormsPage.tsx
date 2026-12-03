@@ -170,7 +170,7 @@ export function CustomFormsPage() {
     )
 
     return (
-        <div className="py-6 sm:p-6">
+        <div className="space-y-6">
             <div className="mb-6">
                 <h1 className="text-2xl font-bold text-foreground">Custom Forms</h1>
                 <p className="text-muted-foreground mt-1">View and manage forms submitted from the app</p>
