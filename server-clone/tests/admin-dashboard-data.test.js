@@ -9,7 +9,7 @@ function setup(models) {
     const handlers = {};
     const router = {};
     for (const method of ['get','post','put','delete','patch']) router[method] = (path, ...callbacks) => { handlers[`${method} ${path}`] = callbacks.at(-1); };
-    const stubs = { express: { Router: () => router }, mongoose, '../lib/pagination': paging };
+    const stubs = { express: { Router: () => router }, mongoose, '../lib/pagination': paging, '../lib/admin-collection-date': require('../lib/admin-collection-date') };
     const context = { module: { exports: {} }, console, process, Buffer, Date, RegExp, Object, Promise, Map, String, Number, Math, require(name) {
         if (stubs[name]) return stubs[name];
         if (name.startsWith('../models/')) return models[name.split('/').at(-1)] || {};
@@ -101,4 +101,26 @@ test('farmer report groups code-only records per owner and retains code when the
     assert.equal(res.body.response.report[0].farmer.code,'11');
     assert.equal(res.body.response.report[0].farmer.name,'Unknown');
     assert.equal(res.body.response.report[0].count,2);
+});
+
+test('advances pending filter includes partial records and searches inactive farmers for the owner', async () => {
+    let query, farmerQuery, sort;
+    const Farmer = {find:q=>{farmerQuery=q;return chain([{_id:'farmer'}])}};
+    const Advance = {countDocuments:async q=>{query=q;return 1},find:()=>{const c=chain([]);c.sort=s=>{sort=s;return c};return c}};
+    const res = await setup({Farmer,Advance})('/register-advances',{status:'pending',userId:owner,search:'A.B'});
+    assert.equal(res.code,200); assert.equal(query.status.$in[0],'pending'); assert.equal(query.status.$in[1],'partial');
+    assert.equal('isActive' in farmerQuery,false); assert.equal(farmerQuery.owner,owner);
+    assert.equal(sort._id,-1); assert.equal(new RegExp(farmerQuery.$or[0].code.$regex,'i').test('AxB'),false);
+});
+
+test('collection date filters keep Mongo dates and legacy strings within the same inclusive calendar day', () => {
+    const {collectionDateFilter}=require('../lib/admin-collection-date');
+    const f=collectionDateFilter('2026-01-01','2026-01-01');
+    assert.equal(f.$or[0].date.$gte.toISOString(),'2025-12-31T18:30:00.000Z');
+    assert.equal(f.$or[0].date.$lt.toISOString(),'2026-01-01T18:30:00.000Z');
+    assert.equal(f.$or[1].$expr.$and[0].$eq[1],'string');
+    assert.throws(()=>collectionDateFilter('2026-02-30','2026-03-01'));
+    assert.throws(()=>collectionDateFilter('2026-02-01','2026-01-01'));
+    const MilkCollection=require('../models/MilkCollection');
+    assert.doesNotThrow(()=>MilkCollection.find({$and:[f]}).cast());
 });

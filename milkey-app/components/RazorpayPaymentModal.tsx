@@ -207,7 +207,8 @@ export default function RazorpayPaymentModal({
                 // Don't close, let them retry
             }
         } catch (err) {
-            // Silent fail for message parsing
+            console.error('Payment confirmation error:', err);
+            Alert.alert('Payment confirmation pending', 'Do not pay again. Reopen the app to check your payment, or contact support with the order ID.');
         }
     };
 

@@ -1216,7 +1216,7 @@ export interface AdminPurchaseFarmer {
     name: string
     mobile: string
     address: string
-    owner: { _id: string; name: string; email: string; phone: string }
+    owner: { _id: string; name: string; email: string; phone: string } | null
     totalQuantity: number
     totalAmount: number
     defaultMilk: string
@@ -1302,8 +1302,8 @@ export const getAdminCollectionReport = async (params: {
 }
 
 // Get list of users for dropdowns
-export const getAdminUsersList = async () => {
-    const response = await api.get('/admin/users/list')
+export const getAdminUsersList = async (includeBlocked = false) => {
+    const response = await api.get('/admin/users/list', { params: includeBlocked ? { includeBlocked: true } : undefined })
     return response.data
 }
 
@@ -1867,8 +1867,8 @@ export const deleteSubscription = async (id: string) => {
 }
 
 // Active Subscriptions & Referrals APIs
-export const getAllActiveSubscriptions = async () => {
-    const response = await api.get('/user-subscriptions/all-active')
+export const getAllActiveSubscriptions = async (includeHistory = false) => {
+    const response = await api.get('/user-subscriptions/all-active', { params: includeHistory ? { includeHistory: true } : undefined })
     return response.data
 }
 

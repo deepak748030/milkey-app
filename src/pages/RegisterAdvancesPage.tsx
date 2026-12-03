@@ -1,5 +1,5 @@
 // File: src/pages/RegisterAdvancesPage.tsx
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { Search, Filter, ChevronDown, X, Calendar } from 'lucide-react'
 import { cn } from '../lib/utils'
 import { getRegisterAdvances, getAdminUsersList, RegisterAdvance } from '../lib/api'
@@ -16,6 +16,8 @@ interface OwnerOption {
 export function RegisterAdvancesPage() {
     const [advances, setAdvances] = useState<RegisterAdvance[]>([])
     const [loading, setLoading] = useState(true)
+    const [error, setError] = useState('')
+    const requestVersion = useRef(0)
     const [search, setSearch] = useState('')
     const [debouncedSearch, setDebouncedSearch] = useState('')
     const [page, setPage] = useState(1)
@@ -42,7 +44,7 @@ export function RegisterAdvancesPage() {
     useEffect(() => {
         const fetchOwners = async () => {
             try {
-                const res = await getAdminUsersList()
+                const res = await getAdminUsersList(true)
                 if (res.success) {
                     setOwners(res.response || [])
                 }
@@ -55,6 +57,8 @@ export function RegisterAdvancesPage() {
 
     // Fetch advances
     const fetchAdvances = useCallback(async () => {
+        const request = ++requestVersion.current
+        setError('')
         setLoading(true)
         try {
             const res = await getRegisterAdvances({
@@ -66,20 +70,23 @@ export function RegisterAdvancesPage() {
                 startDate,
                 endDate
             })
+            if (request !== requestVersion.current) return
+            if (!res.success) throw new Error('Request failed')
             if (res.success) {
                 setAdvances(res.response.data || [])
                 setTotalPages(res.response.pagination?.pages || 1)
                 setTotal(res.response.pagination?.total || 0)
             }
         } catch (err) {
-            console.error('Failed to fetch advances:', err)
+            if (request === requestVersion.current) { setAdvances([]); setTotal(0); setTotalPages(1); setError('Could not load advances. Please retry.'); console.error('Failed to fetch advances:', err) }
         } finally {
-            setLoading(false)
+            if (request === requestVersion.current) setLoading(false)
         }
     }, [page, limit, debouncedSearch, selectedOwner, selectedStatus, startDate, endDate])
 
     useEffect(() => {
         fetchAdvances()
+        return () => { ++requestVersion.current }
     }, [fetchAdvances])
 
     const handleClearFilters = () => {
@@ -117,6 +124,7 @@ export function RegisterAdvancesPage() {
                 </div>
             </div>
 
+            {error && <div role="alert" className="text-sm text-destructive">{error} <button type="button" onClick={fetchAdvances} className="underline">Retry</button></div>}
             {/* Search & Filters */}
             <div className="flex flex-col sm:flex-row gap-3">
                 <div className="relative flex-1">
@@ -178,7 +186,7 @@ export function RegisterAdvancesPage() {
                                 className="w-full px-3 py-2 rounded-lg border border-border bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
                             >
                                 <option value="all">All</option>
-                                <option value="pending">Pending only</option>
+                                <option value="pending">Pending and partial</option>
                                 <option value="settled">Settled (Paid)</option>
                             </select>
                         </div>

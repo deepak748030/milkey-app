@@ -43,7 +43,7 @@ export function RegisterPaymentsPage() {
     useEffect(() => {
         const fetchOwners = async () => {
             try {
-                const res = await getAdminUsersList()
+                const res = await getAdminUsersList(true)
                 if (res.success) {
                     setOwners(res.response || [])
                 }
@@ -76,7 +76,7 @@ export function RegisterPaymentsPage() {
                 setTotal(res.response.pagination?.total || 0)
             }
         } catch (err) {
-            if (request === requestVersion.current) { setPayments([]); setError('Could not load payments. Please retry.'); console.error('Failed to fetch payments:', err) }
+            if (request === requestVersion.current) { setPayments([]); setTotal(0); setTotalPages(1); setError('Could not load payments. Please retry.'); console.error('Failed to fetch payments:', err) }
         } finally {
             if (request === requestVersion.current) setLoading(false)
         }

@@ -1768,6 +1768,7 @@ export const userSubscriptionsApi = {
         subscriptionId: string;
         transactionId: string;
         multiplier?: number;
+        paymentProvider?: 'razorpay' | 'zapupi';
     }) => {
         return apiRequest<{ pendingSubscriptionId: string; transactionId: string }>('/user-subscriptions/create-pending', {
             method: 'POST',
@@ -2016,6 +2017,7 @@ export const zapupiApi = {
 
 // Razorpay Payment API
 export const razorpayApi = {
+    syncPending: async () => apiRequest<{ synced: Array<{ id: string; status: string }> }>('/razorpay/sync-pending'),
     createOrder: async (data: {
         amount: number;
         orderId: string;

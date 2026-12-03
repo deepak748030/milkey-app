@@ -66,7 +66,7 @@ export function Purchase() {
 
     const fetchUsers = useCallback(async () => {
         try {
-            const response = await getAdminUsersList()
+            const response = await getAdminUsersList(true)
             if (response.success) {
                 setUsers(response.response)
             }

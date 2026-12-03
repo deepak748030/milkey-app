@@ -6,6 +6,7 @@ const UserSubscription = require('../models/UserSubscription');
 const User = require('../models/User');
 const Referral = require('../models/Referral');
 const { notifySubscriptionPurchased, notifyCommissionEarned } = require('../lib/pushNotifications');
+const { createSubscriptionReconciler } = require('../lib/razorpay-subscription-sync');
 
 // Razorpay API configuration
 const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || 'rzp_test_S3OHPwaCk0J3XX';
@@ -18,6 +19,7 @@ const razorpayRequest = async (endpoint, method = 'GET', body = null) => {
 
     const options = {
         method,
+        signal: AbortSignal.timeout(12000),
         headers: {
             'Authorization': `Basic ${auth}`,
             'Content-Type': 'application/json',
@@ -111,6 +113,49 @@ async function processReferralCommission(userId, subscriptionAmount, subscriptio
     return null;
 }
 
+const reconcileSubscription = createSubscriptionReconciler({
+    UserSubscription, razorpayRequest,
+    onActivated: async subscription => {
+        const name = subscription.lockedSubscriptionName || subscription.subscription?.name || 'Subscription';
+        try { await notifySubscriptionPurchased(String(subscription.user), name, subscription.endDate); }
+        catch (error) { console.error('[Razorpay] notification failed:', error); }
+        try {
+            const user = await User.findById(subscription.user).lean();
+            if (user) require('../lib/whatsappZyptos').sendPaymentStatusMessage({
+                status: 'success', user, amount: subscription.amount, plan: name,
+                transactionId: subscription.transactionId, eventId: String(subscription._id)
+            }).catch(error => console.error('[Razorpay] WhatsApp failed:', error));
+        } catch (error) { console.error('[Razorpay] WhatsApp setup failed:', error); }
+        if (subscription.amount > 0) await processReferralCommission(subscription.user, subscription.amount, name);
+    }
+});
+
+// Configure this endpoint and RAZORPAY_WEBHOOK_SECRET in Razorpay/Vercel.
+// Verify the exact raw body before looking up any order; unknown orders can
+// belong to product purchases and must not activate a subscription.
+router.post('/webhook', async (req, res) => {
+    try {
+        const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
+        const signature = String(req.headers['x-razorpay-signature'] || '');
+        if (!secret) return res.status(503).json({ success: false, message: 'Webhook is not configured' });
+        if (!req.rawBody || !/^[a-f0-9]{64}$/i.test(signature)) return res.status(400).json({ success: false, message: 'Invalid webhook signature' });
+        const expected = crypto.createHmac('sha256', secret).update(req.rawBody).digest();
+        if (!crypto.timingSafeEqual(expected, Buffer.from(signature, 'hex'))) return res.status(400).json({ success: false, message: 'Invalid webhook signature' });
+        if (!['payment.captured', 'order.paid'].includes(req.body?.event)) return res.json({ success: true });
+        const orderId = req.body?.payload?.payment?.entity?.order_id || req.body?.payload?.order?.entity?.id;
+        if (!orderId) return res.status(400).json({ success: false, message: 'Missing order ID' });
+        const linked = await UserSubscription.findOne({ $or: [{ razorpayOrderId: orderId }, { razorpayOrderIds: orderId }] }).lean();
+        if (!linked) return res.json({ success: true });
+        const result = await reconcileSubscription({ userId: linked.user, razorpayOrderId: orderId, transactionId: linked.transactionId });
+        if (result.status === 'pending') return res.status(503).json({ success: false, message: 'Payment not yet confirmed' });
+        if (result.status !== 'completed') return res.status(409).json({ success: false, message: 'Payment details did not match' });
+        return res.json({ success: true });
+    } catch (error) {
+        console.error('[Razorpay] webhook error:', error);
+        return res.status(503).json({ success: false, message: 'Webhook processing failed' });
+    }
+});
+
 // POST /api/razorpay/create-order - Create Razorpay order
 router.post('/create-order', auth, async (req, res) => {
     try {
@@ -123,39 +168,85 @@ router.post('/create-order', auth, async (req, res) => {
             });
         }
 
-        // Create order with Razorpay
-        const orderData = await razorpayRequest('/orders', 'POST', {
-            amount: Math.round(amount * 100), // Convert to paise
-            currency: 'INR',
-            receipt: orderId,
-            notes: {
-                description: description || 'Subscription Payment',
-                customer_name: customerName || '',
-                customer_email: customerEmail || '',
-                customer_phone: customerPhone || '',
-                internal_order_id: orderId,
+        const pending = await UserSubscription.findOne({ user: req.userId, transactionId: orderId, paymentStatus: 'pending' });
+        if (!pending || !Number.isFinite(pending.amount) || pending.amount <= 0) {
+            return res.status(404).json({ success: false, message: 'Pending subscription not found' });
+        }
+        if (Math.round(Number(amount) * 100) !== Math.round(pending.amount * 100)) {
+            return res.status(400).json({ success: false, message: 'Amount does not match the subscription' });
+        }
+        // Retry checkout against the same order rather than creating another
+        // chargeable order for the same subscription.
+        if (pending.razorpayOrderId) {
+            const existing = await razorpayRequest(`/orders/${encodeURIComponent(pending.razorpayOrderId)}`);
+            if (existing.error || existing.receipt !== orderId || existing.currency !== 'INR' || existing.amount !== Math.round(pending.amount * 100))
+                return res.status(503).json({ success: false, message: 'Unable to check existing payment order. Do not pay again; contact support.' });
+            if (existing.status === 'paid') {
+                await reconcileSubscription({ userId: req.userId, razorpayOrderId: pending.razorpayOrderId, transactionId: orderId });
+                return res.status(409).json({ success: false, message: 'This order is already paid. Reopen the app to refresh your subscription.' });
             }
-        });
-
-        if (orderData.error) {
-            console.error('Razorpay order creation error:', orderData.error);
-            return res.status(400).json({
-                success: false,
-                message: orderData.error.description || 'Failed to create payment order'
-            });
+            if (!['created', 'attempted'].includes(existing.status)) return res.status(409).json({ success: false, message: 'Cannot retry this payment order. Contact support.' });
+            return res.json({ success: true, response: { razorpayOrderId: existing.id, amount: existing.amount, currency: existing.currency, receipt: existing.receipt, keyId: RAZORPAY_KEY_ID, orderId } });
         }
 
-        res.json({
-            success: true,
-            response: {
-                razorpayOrderId: orderData.id,
-                amount: orderData.amount,
-                currency: orderData.currency,
-                receipt: orderData.receipt,
-                keyId: RAZORPAY_KEY_ID,
-                orderId: orderId,
+        // Serialize order creation per pending subscription. A timed-out request
+        // may leave an uncharged provider order, but never returns it to checkout.
+        const lock = crypto.randomUUID();
+        const acquired = await UserSubscription.findOneAndUpdate({
+            _id: pending._id, user: req.userId, paymentStatus: 'pending',
+            $and: [
+                { $or: [{ razorpayOrderId: '' }, { razorpayOrderId: { $exists: false } }] },
+                { $or: [{ razorpayCreateLockAt: null }, { razorpayCreateLockAt: { $lt: new Date(Date.now() - 60000) } }] }
+            ]
+        }, { $set: { razorpayCreateLock: lock, razorpayCreateLockAt: new Date() } }, { new: true });
+        if (!acquired) return res.status(409).json({ success: false, message: 'Payment order is being prepared. Please retry shortly.' });
+        try {
+            // Create order with Razorpay
+            const orderData = await razorpayRequest('/orders', 'POST', {
+                amount: Math.round(pending.amount * 100), // Use the server-locked price
+                currency: 'INR',
+                receipt: orderId,
+                notes: {
+                    description: description || 'Subscription Payment',
+                    customer_name: customerName || '',
+                    customer_email: customerEmail || '',
+                    customer_phone: customerPhone || '',
+                    internal_order_id: orderId,
+                }
+            });
+
+            if (orderData.error) {
+                console.error('Razorpay order creation error:', orderData.error);
+                return res.status(400).json({
+                    success: false,
+                    message: orderData.error.description || 'Failed to create payment order'
+                });
             }
-        });
+
+            if (!orderData.id || orderData.receipt !== orderId || orderData.amount !== Math.round(pending.amount * 100) || orderData.currency !== 'INR') {
+                return res.status(502).json({ success: false, message: 'Invalid payment order response' });
+            }
+            const bound = await UserSubscription.findOneAndUpdate(
+                { _id: pending._id, user: req.userId, paymentStatus: 'pending', razorpayCreateLock: lock },
+                { $set: { paymentProvider: 'razorpay', razorpayOrderId: orderData.id }, $addToSet: { razorpayOrderIds: orderData.id }, $unset: { razorpayCreateLock: 1, razorpayCreateLockAt: 1 } },
+                { new: true }
+            );
+            if (!bound) return res.status(409).json({ success: false, message: 'Subscription is no longer pending' });
+            res.json({
+                success: true,
+                response: {
+                    razorpayOrderId: orderData.id,
+                    amount: orderData.amount,
+                    currency: orderData.currency,
+                    receipt: orderData.receipt,
+                    keyId: RAZORPAY_KEY_ID,
+                    orderId: orderId,
+                }
+            });
+        } finally {
+            try { await UserSubscription.updateOne({ _id: pending._id, razorpayCreateLock: lock }, { $unset: { razorpayCreateLock: 1, razorpayCreateLockAt: 1 } }); }
+            catch (error) { console.error('[Razorpay] order lock cleanup failed:', error.message); }
+        }
     } catch (error) {
         console.error('Razorpay create order error:', error);
         res.status(500).json({
@@ -165,124 +256,45 @@ router.post('/create-order', auth, async (req, res) => {
     }
 });
 
-// POST /api/razorpay/verify-payment - Verify Razorpay payment signature and activate subscription
+// Verify the checkout signature, then independently confirm captured payment,
+// order binding, receipt and locked price with Razorpay before activation.
 router.post('/verify-payment', auth, async (req, res) => {
     try {
         const { razorpay_order_id, razorpay_payment_id, razorpay_signature, orderId } = req.body;
-        const userId = req.user._id;
-
-        if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
-            return res.status(400).json({
-                success: false,
-                message: 'Payment verification data is required'
-            });
-        }
-
-        // Verify signature
-        const body = razorpay_order_id + '|' + razorpay_payment_id;
-        const expectedSignature = crypto
-            .createHmac('sha256', RAZORPAY_KEY_SECRET)
-            .update(body)
-            .digest('hex');
-
-        if (expectedSignature !== razorpay_signature) {
-            console.error('Razorpay signature verification failed');
-
-            // Best-effort WhatsApp payment-failed message (dedup-safe, non-blocking)
-            try {
-                UserSubscription.findOne({ transactionId: orderId, user: userId })
-                    .populate('subscription')
-                    .then(sub => {
-                        if (!sub) return;
-                        const { sendPaymentStatusMessage } = require('../lib/whatsappZyptos');
-                        return sendPaymentStatusMessage({
-                            status: 'failed',
-                            user: req.user,
-                            amount: sub.amount,
-                            plan: sub.lockedSubscriptionName || sub.subscription?.name || 'Subscription',
-                            transactionId: orderId,
-                            eventId: String(sub._id)
-                        });
-                    })
-                    .catch(err => console.error('[whatsapp] payment failed send error:', err?.message || err));
-            } catch (waErr) {
-                console.error('[whatsapp] payment failed hook error:', waErr?.message || waErr);
-            }
-
-            return res.status(400).json({
-                success: false,
-                message: 'Payment verification failed - invalid signature'
-            });
-        }
-
-        // Signature verified, find and activate subscription
-        const subscription = await UserSubscription.findOne({
-            transactionId: orderId,
-            user: userId
-        }).populate('subscription');
-
-        if (!subscription) {
-            return res.status(404).json({
-                success: false,
-                message: 'Subscription not found for this order'
-            });
-        }
-
-        // Only activate if not already completed
-        if (subscription.paymentStatus !== 'completed') {
-            subscription.paymentStatus = 'completed';
-            subscription.isActive = true;
-            subscription.razorpayPaymentId = razorpay_payment_id;
-            subscription.razorpayOrderId = razorpay_order_id;
-            await subscription.save();
-
-            console.log(`[Razorpay] Subscription activated for order: ${orderId}, user: ${userId}`);
-
-            // Send subscription purchased notification
-            const subscriptionName = subscription.lockedSubscriptionName || subscription.subscription?.name || 'Subscription';
-            try {
-                await notifySubscriptionPurchased(
-                    userId.toString(),
-                    subscriptionName,
-                    subscription.endDate
-                );
-                console.log(`[Razorpay] Notification sent for subscription: ${subscriptionName}`);
-            } catch (notifyError) {
-                console.error('[Razorpay] Error sending subscription notification:', notifyError);
-            }
-
-            // WhatsApp payment success message (dedup-safe, non-blocking)
-            try {
-                const { sendPaymentStatusMessage } = require('../lib/whatsappZyptos');
-                sendPaymentStatusMessage({
-                    status: 'success',
-                    user: req.user,
-                    amount: subscription.amount,
-                    plan: subscriptionName,
-                    transactionId: subscription.transactionId || orderId,
-                    eventId: String(subscription._id)
-                }).catch(err => console.error('[whatsapp] payment success send failed:', err?.message || err));
-            } catch (waErr) {
-                console.error('[whatsapp] payment success hook error:', waErr?.message || waErr);
-            }
-
-            // Process referral commission
-            if (subscription.amount > 0) {
-                await processReferralCommission(userId, subscription.amount, subscriptionName);
-            }
-        }
-
-        return res.json({
-            success: true,
-            message: 'Payment verified and subscription activated successfully',
-            subscription: subscription
-        });
+        if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature || !orderId)
+            return res.status(400).json({ success: false, message: 'Payment verification data is required' });
+        const expected = crypto.createHmac('sha256', RAZORPAY_KEY_SECRET).update(`${razorpay_order_id}|${razorpay_payment_id}`).digest('hex');
+        const signature = String(razorpay_signature);
+        if (!/^[a-f0-9]{64}$/i.test(signature) || !crypto.timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(signature, 'hex')))
+            return res.status(400).json({ success: false, message: 'Payment verification failed' });
+        const result = await reconcileSubscription({ userId: req.userId, razorpayOrderId: razorpay_order_id, paymentId: razorpay_payment_id, transactionId: orderId });
+        if (result.status !== 'completed') return res.status(409).json({ success: false, message: 'Payment is not yet confirmed. Do not pay again; reopen the app or contact support.' });
+        return res.json({ success: true, message: 'Payment verified and subscription activated', subscription: result.subscription });
     } catch (error) {
         console.error('Razorpay verify payment error:', error);
-        res.status(500).json({
-            success: false,
-            message: 'Failed to verify payment'
-        });
+        return res.status(503).json({ success: false, message: 'Unable to confirm payment. Do not pay again; reopen the app or contact support.' });
+    }
+});
+
+// Recover captured payments after checkout/network interruption. Never assume
+// that a paid order belongs to a user unless it is bound to their subscription.
+router.get('/sync-pending', auth, async (req, res) => {
+    try {
+        const pending = await UserSubscription.find({ user: req.userId, paymentStatus: { $in: ['pending', 'failed'] }, paymentProvider: 'razorpay' }).sort({ createdAt: -1 }).limit(50).lean();
+        const synced = [];
+        for (const item of pending) {
+            const ids = [...new Set([...(item.razorpayOrderIds || []), item.razorpayOrderId].filter(Boolean))];
+            for (const orderId of ids) {
+                try {
+                    const result = await reconcileSubscription({ userId: req.userId, razorpayOrderId: orderId, transactionId: item.transactionId });
+                    if (result.status === 'completed') { synced.push({ id: item._id, status: 'activated' }); break; }
+                } catch (error) { console.error('[Razorpay] pending sync failed:', error.message); }
+            }
+        }
+        return res.json({ success: true, response: { synced } });
+    } catch (error) {
+        console.error('[Razorpay] pending sync error:', error);
+        return res.status(503).json({ success: false, message: 'Could not check pending payments' });
     }
 });
 
@@ -330,107 +342,17 @@ router.post('/payment-status', auth, async (req, res) => {
     }
 });
 
-// POST /api/razorpay/check-order-status - Check order payment status by Razorpay order ID
+// Status checks use the same verified, owner-bound reconciliation as checkout.
 router.post('/check-order-status', auth, async (req, res) => {
     try {
         const { razorpayOrderId } = req.body;
-        const userId = req.user._id;
-
-        if (!razorpayOrderId) {
-            return res.status(400).json({
-                success: false,
-                message: 'Razorpay order ID is required'
-            });
-        }
-
-        // Fetch order details from Razorpay
-        const orderData = await razorpayRequest(`/orders/${razorpayOrderId}`);
-
-        if (orderData.error) {
-            return res.status(404).json({
-                success: false,
-                message: orderData.error.description || 'Order not found'
-            });
-        }
-
-        // Check if order is paid
-        if (orderData.status === 'paid') {
-            // Fetch payments for this order to get payment ID
-            const paymentsData = await razorpayRequest(`/orders/${razorpayOrderId}/payments`);
-            const capturedPayment = paymentsData.items?.find(p => p.status === 'captured');
-
-            // Update subscription if payment was successful
-            const internalOrderId = orderData.receipt;
-            if (capturedPayment && internalOrderId) {
-                const subscription = await UserSubscription.findOne({
-                    transactionId: internalOrderId,
-                    user: userId,
-                    paymentStatus: 'pending'
-                }).populate('subscription');
-
-                if (subscription) {
-                    subscription.paymentStatus = 'completed';
-                    subscription.isActive = true;
-                    subscription.razorpayPaymentId = capturedPayment.id;
-                    subscription.razorpayOrderId = razorpayOrderId;
-                    await subscription.save();
-
-                    console.log(`[Razorpay] Subscription activated via status check for order: ${internalOrderId}`);
-
-                    // Send subscription purchased notification
-                    const subscriptionName = subscription.lockedSubscriptionName || subscription.subscription?.name || 'Subscription';
-                    try {
-                        await notifySubscriptionPurchased(
-                            userId.toString(),
-                            subscriptionName,
-                            subscription.endDate
-                        );
-                        console.log(`[Razorpay] Notification sent for subscription: ${subscriptionName}`);
-                    } catch (notifyError) {
-                        console.error('[Razorpay] Error sending subscription notification:', notifyError);
-                    }
-
-                    // WhatsApp payment success message (dedup-safe, non-blocking)
-                    try {
-                        const { sendPaymentStatusMessage } = require('../lib/whatsappZyptos');
-                        sendPaymentStatusMessage({
-                            status: 'success',
-                            user: req.user,
-                            amount: subscription.amount,
-                            plan: subscriptionName,
-                            transactionId: subscription.transactionId || internalOrderId,
-                            eventId: String(subscription._id)
-                        }).catch(err => console.error('[whatsapp] payment success send failed:', err?.message || err));
-                    } catch (waErr) {
-                        console.error('[whatsapp] payment success hook error:', waErr?.message || waErr);
-                    }
-
-                    // Process referral commission
-                    if (subscription.amount > 0) {
-                        await processReferralCommission(userId, subscription.amount, subscriptionName);
-                    }
-                }
-            }
-
-            return res.json({
-                success: true,
-                status: 'paid',
-                paymentId: capturedPayment?.id,
-                orderId: razorpayOrderId,
-            });
-        }
-
-        res.json({
-            success: true,
-            status: orderData.status, // 'created', 'attempted', 'paid'
-            orderId: razorpayOrderId,
-        });
+        if (!razorpayOrderId) return res.status(400).json({ success: false, message: 'Razorpay order ID is required' });
+        const result = await reconcileSubscription({ userId: req.userId, razorpayOrderId });
+        if (result.status === 'not_found' || result.status === 'mismatch') return res.status(404).json({ success: false, message: 'Payment order not found or not matched' });
+        return res.json({ success: true, status: result.status === 'completed' ? 'paid' : 'pending', paymentId: result.subscription?.razorpayPaymentId, orderId: razorpayOrderId });
     } catch (error) {
-        console.error('Razorpay check order status error:', error);
-        res.status(500).json({
-            success: false,
-            message: 'Failed to check order status'
-        });
+        console.error('[Razorpay] check order status error:', error);
+        return res.status(503).json({ success: false, message: 'Unable to check payment status' });
     }
 });
 

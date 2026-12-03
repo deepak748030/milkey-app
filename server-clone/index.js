@@ -122,7 +122,9 @@ const limiter = rateLimit({
 // app.use('/api/', limiter);
 
 // Body parsing
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '10mb', verify: (req, _res, buf) => {
+    if (req.originalUrl?.split('?')[0] === '/api/razorpay/webhook') req.rawBody = Buffer.from(buf);
+} }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // Request logging in development

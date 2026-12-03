@@ -19,7 +19,7 @@ export function CollectionFarmersPage() {
     const [actionLoading, setActionLoading] = useState(false)
     const [rateSettings, setRateSettings] = useState<AdminRateChartSetting[]>([])
     const [rateLoading, setRateLoading] = useState(false)
-    const [rateOpen, setRateOpen] = useState(true)
+    const [rateOpen, setRateOpen] = useState(false)
     const [ratePage, setRatePage] = useState(1)
     const [ratePages, setRatePages] = useState(1)
     const [rateTotal, setRateTotal] = useState(0)
@@ -30,7 +30,7 @@ export function CollectionFarmersPage() {
 
     const fetchUsers = useCallback(async () => {
         try {
-            const res = await getAdminUsersList()
+            const res = await getAdminUsersList(true)
             if (res.success) setUsers(res.response)
         } catch (e) { console.error(e) }
     }, [])
@@ -52,7 +52,7 @@ export function CollectionFarmersPage() {
                 setFarmers(res.response.farmers)
                 setPagination(res.response.pagination)
             }
-        } catch (e) { if (request === farmersRequest.current) { setFarmers([]); setFarmerError('Could not load farmers. Please retry.'); console.error(e) } }
+        } catch (e) { if (request === farmersRequest.current) { setFarmers([]); setPagination({ total: 0, pages: 1 }); setFarmerError('Could not load farmers. Please retry.'); console.error(e) } }
         finally { if (request === farmersRequest.current) setLoading(false) }
     }, [page, search, userId, status])
 
@@ -124,7 +124,7 @@ export function CollectionFarmersPage() {
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div>
                     <h1 className="text-2xl font-bold text-foreground">Farmers</h1>
-                    <p className="text-muted-foreground">All farmer records across users; unified farmer actions are managed in the app</p>
+                    <p className="text-muted-foreground">View farmers by owner, status and code.</p>
                 </div>
                 <button onClick={fetchFarmers} className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-lg shadow-sm hover:bg-primary/90 transition-colors">
                     <RefreshCw className="w-4 h-4" /> Refresh
@@ -138,8 +138,8 @@ export function CollectionFarmersPage() {
                     <p className="text-xl sm:text-2xl font-bold">{pagination.total}</p>
                 </div>
                 <div className="bg-card rounded-lg border border-border p-3 sm:p-4">
-                    <p className="text-xs sm:text-sm text-muted-foreground">Amount on this page</p>
-                    <p className="text-xl sm:text-2xl font-bold text-green-600">₹{farmers.reduce((s, f) => s + (f.totalAmount || 0), 0).toFixed(2)}</p>
+                    <p className="text-xs sm:text-sm text-muted-foreground">Collection totals</p>
+                    <p className="text-sm text-muted-foreground mt-1">See Collection Data for current totals</p>
                 </div>
             </div>
 
@@ -207,7 +207,7 @@ export function CollectionFarmersPage() {
                                     ))
                                 ) : rateSettings.length === 0 ? (
                                     <tr>
-                                        <td colSpan={8} className="px-4 py-8 text-center text-sm text-muted-foreground">No rate setting settings</td>
+                                        <td colSpan={8} className="px-4 py-8 text-center text-sm text-muted-foreground">No rate settings found</td>
                                     </tr>
                                 ) : (
                                     rateSettings.map(r => {
@@ -240,10 +240,11 @@ export function CollectionFarmersPage() {
                 )}
             </div>
 
-            {farmerError && <p role="alert" className="text-destructive text-sm">{farmerError}</p>}
-            {rateError && rateOpen && <p role="alert" className="text-destructive text-sm">{rateError}</p>}
+            {farmerError && <p role="alert" className="text-destructive text-sm">{farmerError} <button type="button" onClick={fetchFarmers} className="underline">Retry</button></p>}
+            {rateError && rateOpen && <p role="alert" className="text-destructive text-sm">{rateError} <button type="button" onClick={fetchRateSettings} className="underline">Retry</button></p>}
             {rateOpen && ratePages > 1 && <Pagination page={ratePage} totalPages={ratePages} total={rateTotal} limit={50} onPageChange={setRatePage} />}
 
+            <p className="text-xs text-muted-foreground">Unified farmer totals and actions are managed in the app. View Collection Data for entry totals.</p>
             {/* Mobile Cards */}
             <div className="md:hidden space-y-3">
                 {loading ? (
@@ -270,7 +271,7 @@ export function CollectionFarmersPage() {
                                     <p className="font-semibold text-foreground">{f.name}</p>
                                     <p className="text-xs text-muted-foreground">Code: {f.code}</p>
                                 </div>
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap justify-end items-center gap-1">
                                     <span className="px-2 py-0.5 bg-primary/10 text-primary rounded-full text-xs font-medium">{f.defaultMilk}</span>
                                     {(f.showRateSetting ?? f.showRateChart) && (
                                         <span className="px-2 py-0.5 bg-primary/15 text-primary rounded-full text-xs font-medium">Rate Setting</span>
@@ -278,31 +279,33 @@ export function CollectionFarmersPage() {
                                     {f.isActive === false && (
                                         <span className="px-2 py-0.5 bg-destructive/10 text-destructive rounded-full text-xs font-medium">Deleted</span>
                                     )}
-                                    {f.isActive === false ? (
+                                    {f._adminSource === 'unified' ? (
+                                        <span className="px-2 py-1 text-xs text-muted-foreground">App managed</span>
+                                    ) : f.isActive === false ? (
                                         <>
-                                            <button onClick={() => handleRestore(f._id)} disabled={actionLoading || f._adminSource === 'unified'} className="p-1.5 hover:bg-green-500/10 rounded-lg transition-colors" title="Restore">
+                                            <button onClick={() => handleRestore(f._id)} disabled={actionLoading} className="p-1.5 hover:bg-green-500/10 rounded-lg transition-colors" title="Restore">
                                                 <RotateCcw className="w-4 h-4 text-green-600" />
                                             </button>
-                                            <button onClick={() => handlePermanentDelete(f._id)} disabled={actionLoading || f._adminSource === 'unified'} className="p-1.5 hover:bg-destructive/10 rounded-lg transition-colors" title="Permanent Delete">
+                                            <button onClick={() => handlePermanentDelete(f._id)} disabled={actionLoading} className="p-1.5 hover:bg-destructive/10 rounded-lg transition-colors" title="Permanent Delete">
                                                 <AlertTriangle className="w-4 h-4 text-destructive" />
                                             </button>
                                         </>
                                     ) : (
-                                        <button onClick={() => handleDelete(f._id)} disabled={actionLoading || f._adminSource === 'unified'} className="p-1.5 hover:bg-destructive/10 rounded-lg transition-colors">
+                                        <button onClick={() => handleDelete(f._id)} disabled={actionLoading} className="p-1.5 hover:bg-destructive/10 rounded-lg transition-colors">
                                             <Trash2 className="w-4 h-4 text-destructive" />
                                         </button>
                                     )}
                                 </div>
                             </div>
-                            <p className="text-xs text-muted-foreground mb-2">{f.mobile} • Owner: {typeof f.owner === 'object' ? f.owner.name : ''}</p>
+                            <p className="text-xs text-muted-foreground mb-2">{f.mobile} • Owner: {f.owner?.name || 'Unknown'}</p>
                             <div className="grid grid-cols-2 gap-2 text-sm">
                                 <div className="bg-muted/50 rounded-lg p-2 text-center">
                                     <p className="text-[10px] text-muted-foreground uppercase">Quantity</p>
-                                    <p className="font-medium">{(f.totalQuantity || 0).toFixed(1)} L</p>
+                                    <p className="font-medium">{f._adminSource === 'unified' ? '—' : `${(f.totalQuantity || 0).toFixed(1)} L`}</p>
                                 </div>
                                 <div className="bg-muted/50 rounded-lg p-2 text-center">
                                     <p className="text-[10px] text-muted-foreground uppercase">Amount</p>
-                                    <p className="font-semibold text-green-600">₹{(f.totalAmount || 0).toFixed(2)}</p>
+                                    <p className="font-semibold text-green-600">{f._adminSource === 'unified' ? '—' : `₹${(f.totalAmount || 0).toFixed(2)}`}</p>
                                 </div>
                             </div>
                         </div>
@@ -353,8 +356,8 @@ export function CollectionFarmersPage() {
                                         <td className="px-4 py-3 text-sm font-medium">{f.name}</td>
                                         <td className="px-4 py-3 text-sm">{f.mobile || '-'}</td>
                                         <td className="px-4 py-3">
-                                            <div className="text-sm">{typeof f.owner === 'object' ? f.owner.name : '-'}</div>
-                                            <div className="text-xs text-muted-foreground">{typeof f.owner === 'object' ? f.owner.phone : ''}</div>
+                                            <div className="text-sm">{f.owner?.name || 'Unknown'}</div>
+                                            <div className="text-xs text-muted-foreground">{f.owner?.phone || ''}</div>
                                         </td>
                                         <td className="px-4 py-3">
                                             <span className={`px-2 py-1 rounded-full text-xs font-medium capitalize ${f.defaultMilk === 'cow' ? 'bg-orange-500/20 text-orange-700 dark:text-orange-300' : 'bg-blue-500/20 text-blue-700 dark:text-blue-300'}`}>
@@ -369,20 +372,22 @@ export function CollectionFarmersPage() {
                                                 <span className="px-2 py-1 rounded-full text-xs font-medium bg-muted text-muted-foreground">No</span>
                                             )}
                                         </td>
-                                        <td className="px-4 py-3 text-sm font-medium text-primary">{(f.totalQuantity || 0).toFixed(1)} L</td>
-                                        <td className="px-4 py-3 text-sm font-semibold text-green-600">₹{(f.totalAmount || 0).toFixed(2)}</td>
-                                        <td className="px-4 py-3 text-sm">{formatDate(f.lastPurchaseDate)}</td>
+                                        <td className="px-4 py-3 text-sm font-medium text-primary">{f._adminSource === 'unified' ? '—' : `${(f.totalQuantity || 0).toFixed(1)} L`}</td>
+                                        <td className="px-4 py-3 text-sm font-semibold text-green-600">{f._adminSource === 'unified' ? '—' : `₹${(f.totalAmount || 0).toFixed(2)}`}</td>
+                                        <td className="px-4 py-3 text-sm">{f._adminSource === 'unified' ? '—' : formatDate(f.lastPurchaseDate)}</td>
                                         <td className="px-4 py-3">
                                             <span className={`px-2 py-1 rounded-full text-xs font-medium ${f.isActive === false ? 'bg-destructive/10 text-destructive' : 'bg-green-500/10 text-green-700 dark:text-green-300'}`}>
                                                 {f.isActive === false ? 'Deleted' : 'Active'}
                                             </span>
                                         </td>
                                         <td className="px-4 py-3 text-center">
-                                            {f.isActive === false ? (
+                                            {f._adminSource === 'unified' ? (
+                                                <span className="text-xs text-muted-foreground">App managed</span>
+                                            ) : f.isActive === false ? (
                                                 <div className="flex items-center justify-center gap-1">
                                                     <button
                                                         onClick={() => handleRestore(f._id)}
-                                                        disabled={actionLoading || f._adminSource === 'unified'}
+                                                        disabled={actionLoading}
                                                         className="p-2 hover:bg-green-500/10 rounded-lg transition-colors"
                                                         title="Restore farmer"
                                                     >
@@ -390,7 +395,7 @@ export function CollectionFarmersPage() {
                                                     </button>
                                                     <button
                                                         onClick={() => handlePermanentDelete(f._id)}
-                                                        disabled={actionLoading || f._adminSource === 'unified'}
+                                                        disabled={actionLoading}
                                                         className="p-2 hover:bg-destructive/10 rounded-lg transition-colors"
                                                         title="Permanent Delete"
                                                     >
@@ -400,7 +405,7 @@ export function CollectionFarmersPage() {
                                             ) : (
                                                 <button
                                                     onClick={() => handleDelete(f._id)}
-                                                    disabled={actionLoading || f._adminSource === 'unified'}
+                                                    disabled={actionLoading}
                                                     className="p-2 hover:bg-destructive/10 rounded-lg transition-colors"
                                                     title="Delete farmer"
                                                 >
@@ -416,7 +421,7 @@ export function CollectionFarmersPage() {
                 </div>
             </div>
 
-            <Pagination page={page} totalPages={pagination.pages} onPageChange={setPage} />
+            <Pagination page={page} totalPages={pagination.pages} total={pagination.total} limit={10} onPageChange={setPage} />
         </div>
     )
 }
