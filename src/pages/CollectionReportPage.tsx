@@ -61,7 +61,7 @@ export function CollectionReportPage() {
     }
 
     return (
-        <div className="p-4 sm:p-6 space-y-4 sm:space-y-6">
+        <div className="py-4 sm:p-6 space-y-4 sm:space-y-6">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div>
                     <h1 className="text-2xl font-bold text-foreground">Collection Report</h1>
@@ -73,7 +73,7 @@ export function CollectionReportPage() {
             </div>
 
             {error && <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">{error}</div>}
-            {groupBy === 'farmer' && <p className="text-sm text-muted-foreground">Older code-only entries may appear under Unknown; totals include them.</p>}
+            {groupBy === 'farmer' && <p className="text-sm text-muted-foreground">Records with no code or missing farmer details may appear as Unknown; totals include them.</p>}
             {/* Stats */}
             {!error && !loading && <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="bg-card rounded-lg border border-border p-3 sm:p-4">

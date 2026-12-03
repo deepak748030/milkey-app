@@ -1,5 +1,5 @@
 // File: src/pages/RegisterPaymentsPage.tsx
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { Search, Filter, ChevronDown, X, Calendar } from 'lucide-react'
 import { cn } from '../lib/utils'
 import { getRegisterPayments, getAdminUsersList, RegisterPayment } from '../lib/api'
@@ -16,6 +16,8 @@ interface OwnerOption {
 export function RegisterPaymentsPage() {
     const [payments, setPayments] = useState<RegisterPayment[]>([])
     const [loading, setLoading] = useState(true)
+    const [error, setError] = useState('')
+    const requestVersion = useRef(0)
     const [search, setSearch] = useState('')
     const [debouncedSearch, setDebouncedSearch] = useState('')
     const [page, setPage] = useState(1)
@@ -54,6 +56,8 @@ export function RegisterPaymentsPage() {
 
     // Fetch payments
     const fetchPayments = useCallback(async () => {
+        const request = ++requestVersion.current
+        setError('')
         setLoading(true)
         try {
             const res = await getRegisterPayments({
@@ -64,20 +68,23 @@ export function RegisterPaymentsPage() {
                 startDate,
                 endDate
             })
+            if (request !== requestVersion.current) return
+            if (!res.success) throw new Error('Request failed')
             if (res.success) {
                 setPayments(res.response.data || [])
                 setTotalPages(res.response.pagination?.pages || 1)
                 setTotal(res.response.pagination?.total || 0)
             }
         } catch (err) {
-            console.error('Failed to fetch payments:', err)
+            if (request === requestVersion.current) { setPayments([]); setError('Could not load payments. Please retry.'); console.error('Failed to fetch payments:', err) }
         } finally {
-            setLoading(false)
+            if (request === requestVersion.current) setLoading(false)
         }
     }, [page, limit, debouncedSearch, selectedOwner, startDate, endDate])
 
     useEffect(() => {
         fetchPayments()
+        return () => { ++requestVersion.current }
     }, [fetchPayments])
 
     const handleClearFilters = () => {
@@ -121,6 +128,7 @@ export function RegisterPaymentsPage() {
                 </div>
             </div>
 
+            {error && <div role="alert" className="text-sm text-destructive">{error} <button type="button" onClick={fetchPayments} className="underline">Retry</button></div>}
             {/* Search & Filters */}
             <div className="flex flex-col sm:flex-row gap-3">
                 <div className="relative flex-1">

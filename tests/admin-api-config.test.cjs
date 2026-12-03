@@ -13,9 +13,9 @@ function apiBase(defined = '', env = {}) {
     return mod.exports.API_BASE_URL;
 }
 
-test('admin defaults to the requested Render backend', () => {
-    assert.equal(apiBase(), 'https://milkey-app.onrender.com/api');
-    assert.equal(apiBase('   '), 'https://milkey-app.onrender.com/api');
+test('admin defaults to the same clone backend as the app', () => {
+    assert.equal(apiBase(), 'https://milkey-app-server-clone.vercel.app/api');
+    assert.equal(apiBase('   '), 'https://milkey-app-server-clone.vercel.app/api');
 });
 
 test('configured URLs and same-origin proxy continue to override the default', () => {

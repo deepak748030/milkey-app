@@ -129,7 +129,7 @@ export function SellingPaymentsPage() {
                 </div>
                 {!loadError && !loading && <div className="flex flex-wrap gap-4 text-sm text-muted-foreground">
                     <span>Total: <span className="font-medium text-foreground">{total}</span> payments</span>
-                    <span>Paid: <span className="font-medium text-success">{userId || memberId ? 'Unavailable for selected owner/customer' : formatCurrency(totals.amount)}</span></span>
+                    <span>Paid: <span className="font-medium text-success">{formatCurrency(totals.amount)}</span></span>
                 </div>}
             </div>
 
