@@ -227,7 +227,7 @@ router.get('/check/:tab', auth, async (req, res) => {
 // POST /api/user-subscriptions/create-pending - Create a pending subscription before payment
 router.post('/create-pending', auth, async (req, res) => {
     try {
-        const { subscriptionId, transactionId, multiplier = 1 } = req.body;
+        const { subscriptionId, transactionId, multiplier = 1, paymentProvider = '' } = req.body;
 
         // Validate multiplier
         const validMultiplier = Math.max(1, Math.min(12, parseInt(multiplier) || 1));
@@ -317,6 +317,7 @@ router.post('/create-pending', auth, async (req, res) => {
             lockedDurationValue: subscription.durationValue || 1,
             lockedSubscriptionName: subscription.name,
             isFree: false,
+            paymentProvider: ['razorpay', 'zapupi'].includes(paymentProvider) ? paymentProvider : '',
             paymentStatus: 'pending', // KEY: Mark as pending
             paymentMethod: 'upi',
             transactionId: transactionId, // Store the order ID for webhook lookup
@@ -344,163 +345,21 @@ router.post('/create-pending', auth, async (req, res) => {
     }
 });
 
-// POST /api/user-subscriptions/activate-pending - Activate a pending subscription after payment
+// Compatibility for older clients: acknowledge an already verified payment,
+// but never activate a pending paid subscription based on a client assertion.
 router.post('/activate-pending', auth, async (req, res) => {
     try {
-        const { transactionId, referralCode } = req.body;
-
-        if (!transactionId) {
-            return res.status(400).json({
-                success: false,
-                message: 'Transaction ID is required'
-            });
-        }
-
-        // Find pending subscription
-        const userSubscription = await UserSubscription.findOne({
-            user: req.userId,
-            transactionId: transactionId,
-            paymentStatus: 'pending'
+        const transactionId = String(req.body.transactionId || '');
+        if (!transactionId) return res.status(400).json({ success: false, message: 'Transaction ID is required' });
+        const existing = await UserSubscription.findOne({
+            user: req.userId, paymentStatus: 'completed',
+            $or: [{ transactionId }, { razorpayPaymentId: transactionId }]
         }).populate('subscription');
-
-        if (!userSubscription) {
-            return res.status(404).json({
-                success: false,
-                message: 'Pending subscription not found'
-            });
-        }
-
-        // Activate the subscription
-        userSubscription.paymentStatus = 'completed';
-        userSubscription.isActive = true;
-        await userSubscription.save();
-
-        console.log(`[activate-pending] Activated subscription ${userSubscription._id} for user ${req.userId}`);
-
-        // Process referral commission (same logic as in /purchase)
-        const subscription = userSubscription.subscription;
-        const totalAmount = userSubscription.amount;
-
-        if (totalAmount > 0) {
-            try {
-                const ReferralConfig = require('../models/ReferralConfig');
-                const cfg = await ReferralConfig.findOneAndUpdate(
-                    {},
-                    { $setOnInsert: { defaultCommissionRate: 5 } },
-                    { new: true, upsert: true }
-                );
-                const defaultCommissionRate = typeof cfg?.defaultCommissionRate === 'number' ? cfg.defaultCommissionRate : 5;
-
-                const buyer = await User.findById(req.userId);
-                if (buyer) {
-                    let referrerId = buyer.referredBy;
-
-                    if (!referrerId && referralCode) {
-                        const referrer = await User.findOne({ referralCode: referralCode.toUpperCase() })
-                            .select('_id referralCode')
-                            .lean();
-
-                        if (referrer && referrer._id.toString() !== buyer._id.toString()) {
-                            buyer.referredBy = referrer._id;
-                            await buyer.save();
-                            referrerId = referrer._id;
-                        }
-                    }
-
-                    if (referrerId) {
-                        let referral = await Referral.findOne({
-                            referrer: referrerId,
-                            referred: req.userId
-                        });
-
-                        if (!referral) {
-                            const referrer = await User.findById(referrerId).select('referralCode').lean();
-                            if (referrer) {
-                                referral = await Referral.create({
-                                    referrer: referrerId,
-                                    referred: req.userId,
-                                    code: referrer.referralCode,
-                                    status: 'active',
-                                    commissionRate: defaultCommissionRate,
-                                    totalEarnings: 0
-                                });
-                            }
-                        }
-
-                        if (referral) {
-                            const commissionRate = Number.isFinite(referral.commissionRate)
-                                ? referral.commissionRate
-                                : defaultCommissionRate;
-
-                            const commissionAmount = Number(
-                                ((totalAmount * commissionRate) / 100).toFixed(2)
-                            );
-
-                            if (commissionAmount > 0) {
-                                await Promise.all([
-                                    Referral.findByIdAndUpdate(referral._id, {
-                                        $inc: { totalEarnings: commissionAmount },
-                                        $set: { status: 'active', commissionRate }
-                                    }),
-                                    User.findByIdAndUpdate(referrerId, {
-                                        $inc: {
-                                            referralEarnings: commissionAmount,
-                                            totalReferralEarnings: commissionAmount
-                                        }
-                                    })
-                                ]);
-
-                                const buyerData = await User.findById(req.userId).select('name').lean();
-                                notifyCommissionEarned(
-                                    referrerId.toString(),
-                                    commissionAmount,
-                                    buyerData?.name || 'A user'
-                                ).catch(err => console.error('Error sending commission notification:', err));
-                            }
-                        }
-                    }
-                }
-            } catch (refError) {
-                console.error('Error processing referral commission:', refError);
-            }
-        }
-
-        // Send push notification
-        notifySubscriptionPurchased(
-            req.userId,
-            subscription.name || 'Subscription',
-            userSubscription.endDate
-        ).catch(err => console.error('Error sending subscription notification:', err));
-
-        // WhatsApp payment success message (dedup-safe, non-blocking)
-        try {
-            const { sendPaymentStatusMessage } = require('../lib/whatsappZyptos');
-            User.findById(req.userId).lean().then(buyer => {
-                if (!buyer) return;
-                return sendPaymentStatusMessage({
-                    status: 'success',
-                    user: buyer,
-                    amount: userSubscription.amount,
-                    plan: subscription.name || 'Subscription',
-                    transactionId: userSubscription.transactionId,
-                    eventId: String(userSubscription._id)
-                });
-            }).catch(err => console.error('[whatsapp] payment success send failed:', err?.message || err));
-        } catch (waErr) {
-            console.error('[whatsapp] payment success hook error:', waErr?.message || waErr);
-        }
-
-        res.json({
-            success: true,
-            message: 'Subscription activated successfully!',
-            response: userSubscription
-        });
+        if (!existing) return res.status(409).json({ success: false, message: 'Payment is not verified yet. Do not pay again; reopen the app or contact support.' });
+        return res.json({ success: true, message: 'Subscription payment already confirmed', response: existing });
     } catch (error) {
         console.error('Activate pending subscription error:', error);
-        res.status(500).json({
-            success: false,
-            message: 'Failed to activate subscription'
-        });
+        return res.status(500).json({ success: false, message: 'Unable to confirm subscription' });
     }
 });
 
@@ -528,12 +387,15 @@ router.get('/check-pending', auth, async (req, res) => {
 
         // For each pending subscription, check with ZapUPI if payment was successful
         for (const pending of pendingSubscriptions) {
+            // Razorpay orders are reconciled by /razorpay/sync-pending, never
+            // marked failed or activated from the unrelated ZapUPI service.
+            if (pending.paymentProvider === 'razorpay' || pending.razorpayOrderId || pending.razorpayOrderIds?.length) continue;
             try {
                 // Call ZapUPI to verify payment status
 
                 const verifyUrl = `https://api.zapupi.com/order/status?merchantId=MILKEY_DAIRY&orderId=${pending.transactionId}`;
 
-                const verifyResponse = await axios.get(verifyUrl);
+                const verifyResponse = await axios.get(verifyUrl, { timeout: 7000 });
                 const paymentStatus = verifyResponse.data?.status;
 
                 if (paymentStatus === 'Success' || paymentStatus === 'COMPLETED') {
@@ -642,6 +504,10 @@ router.post('/purchase', auth, async (req, res) => {
                 success: false,
                 message: 'Subscription not found or inactive'
             });
+        }
+
+        if (!subscription.isFree && Number(subscription.amount) > 0) {
+            return res.status(400).json({ success: false, message: 'Paid subscriptions require verified payment. Use checkout.' });
         }
 
         // Free subscriptions cannot have multiplier > 1
@@ -1021,7 +887,8 @@ router.get('/all-active', async (req, res) => {
 
         const now = new Date();
 
-        const subscriptions = await UserSubscription.find({
+        const includeHistory = req.query.includeHistory === 'true';
+        const subscriptions = await UserSubscription.find(includeHistory ? {} : {
             isActive: true,
             paymentStatus: 'completed',
             endDate: { $gte: now }
@@ -1035,12 +902,13 @@ router.get('/all-active', async (req, res) => {
                     select: 'name email'
                 }
             })
-            .sort({ endDate: -1 })
+            .sort(includeHistory ? { createdAt: -1, _id: -1 } : { endDate: -1, _id: -1 })
             .lean();
 
         // Calculate stats
-        const uniqueUsers = new Set(subscriptions.map(s => s.user?._id?.toString()));
-        const totalRevenue = subscriptions
+        const active = subscriptions.filter(s => s.isActive && s.paymentStatus === 'completed' && new Date(s.endDate) >= now);
+        const uniqueUsers = new Set(active.map(s => s.user?._id?.toString()).filter(Boolean));
+        const totalRevenue = active
             .filter(s => !s.isFree)
             .reduce((sum, s) => sum + (s.amount || 0), 0);
 

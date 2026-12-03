@@ -1,5 +1,5 @@
 // File: src/pages/ActiveSubscriptionsPage.tsx - Show users with active subscriptions and manage referral commission
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Search, RefreshCw, Users, DollarSign, Percent, Edit2, X, Check, AlertCircle, Settings } from 'lucide-react'
 import { cn } from '../lib/utils'
 import { getAllActiveSubscriptions, getAllReferrals, updateReferralCommission, updateDefaultCommission, getDefaultCommission } from '../lib/api'
@@ -32,6 +32,11 @@ interface UserSubscription {
     amount: number
     isFree: boolean
     paymentStatus: string
+    isActive: boolean
+    transactionId?: string
+    razorpayOrderId?: string
+    razorpayPaymentId?: string
+    lockedSubscriptionName?: string
 }
 
 interface ReferralCommission {
@@ -55,6 +60,9 @@ export function ActiveSubscriptionsPage() {
     const [referrals, setReferrals] = useState<ReferralCommission[]>([])
     const [loading, setLoading] = useState(true)
     const [search, setSearch] = useState('')
+    const [includeHistory, setIncludeHistory] = useState(false)
+    const [loadError, setLoadError] = useState('')
+    const fetchVersion = useRef(0)
     const [activeTab, setActiveTab] = useState<'subscriptions' | 'referrals'>('subscriptions')
     const [currentPage, setCurrentPage] = useState(1)
     const [editingReferral, setEditingReferral] = useState<string | null>(null)
@@ -70,42 +78,37 @@ export function ActiveSubscriptionsPage() {
     const itemsPerPage = 10
 
     const fetchData = async () => {
+        const version = ++fetchVersion.current
         setLoading(true)
-        try {
-            const [subsRes, referralsRes, commissionRes] = await Promise.all([
-                getAllActiveSubscriptions(),
-                getAllReferrals(),
-                getDefaultCommission()
-            ])
-
-            if (subsRes.success) {
-                setSubscriptions(subsRes.response.subscriptions || [])
-                setStats(subsRes.response.stats || stats)
-            }
-
-            if (referralsRes.success) {
-                setReferrals(referralsRes.response || [])
-            }
-
-            if (commissionRes.success) {
-                setDefaultCommission(commissionRes.response.commissionRate ?? 5)
-            }
-        } catch (error) {
-            console.error('Failed to fetch data:', error)
-        } finally {
-            setLoading(false)
+        setLoadError('')
+        const [subsResult, referralsResult, commissionResult] = await Promise.allSettled([
+            getAllActiveSubscriptions(includeHistory), getAllReferrals(), getDefaultCommission()
+        ])
+        if (version !== fetchVersion.current) return
+        if (subsResult.status === 'fulfilled' && subsResult.value.success) {
+            setSubscriptions(subsResult.value.response.subscriptions || [])
+            setStats(subsResult.value.response.stats || { totalActiveUsers: 0, totalRevenue: 0, totalCommissionPaid: 0 })
+        } else {
+            setSubscriptions([])
+            setStats({ totalActiveUsers: 0, totalRevenue: 0, totalCommissionPaid: 0 })
+            setLoadError('Subscriptions could not be loaded. Please retry.')
         }
+        if (referralsResult.status === 'fulfilled' && referralsResult.value.success) setReferrals(referralsResult.value.response || [])
+        if (commissionResult.status === 'fulfilled' && commissionResult.value.success) setDefaultCommission(commissionResult.value.response.commissionRate ?? 5)
+        setLoading(false)
     }
 
     useEffect(() => {
         fetchData()
-    }, [])
+        return () => { ++fetchVersion.current }
+    }, [includeHistory])
 
-    const filteredSubscriptions = subscriptions.filter(sub =>
-        sub.user?.name?.toLowerCase().includes(search.toLowerCase()) ||
-        sub.user?.email?.toLowerCase().includes(search.toLowerCase()) ||
-        sub.user?.phone?.includes(search)
-    )
+    const filteredSubscriptions = subscriptions.filter(sub => {
+        const term = search.trim().toLowerCase()
+        return !term || [sub.user?.name, sub.user?.email, sub.user?.phone, sub.subscription?.name,
+            sub.lockedSubscriptionName, sub.transactionId, sub.razorpayOrderId, sub.razorpayPaymentId]
+            .some(value => value?.toLowerCase().includes(term))
+    })
 
     const filteredReferrals = referrals.filter(ref =>
         ref.referrer?.name?.toLowerCase().includes(search.toLowerCase()) ||
@@ -323,13 +326,18 @@ export function ActiveSubscriptionsPage() {
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                 <input
                     type="text"
-                    placeholder="Search by name, email, or phone..."
+                    placeholder="Search name, phone, plan or payment ID..."
                     value={search}
                     onChange={(e) => { setSearch(e.target.value); setCurrentPage(1); }}
                     className="w-full pl-10 pr-4 py-2 bg-card border border-border rounded-lg text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
                 />
             </div>
 
+            {activeTab === 'subscriptions' && <div className="flex flex-wrap items-center gap-3 text-sm">
+                <label className="flex items-center gap-2"><input type="checkbox" checked={includeHistory} onChange={e => { setIncludeHistory(e.target.checked); setCurrentPage(1) }} /> Show payment history, including pending and expired</label>
+                {includeHistory && <span className="text-muted-foreground">Pending does not mean paid. Verify with Razorpay.</span>}
+            </div>}
+            {loadError && <p role="alert" className="text-sm text-destructive">{loadError} <button type="button" onClick={fetchData} className="underline">Retry</button></p>}
             {loading ? (
                 <TableSkeleton rows={5} columns={6} />
             ) : activeTab === 'subscriptions' ? (
@@ -352,7 +360,7 @@ export function ActiveSubscriptionsPage() {
                                     {paginatedSubscriptions.length === 0 ? (
                                         <tr>
                                             <td colSpan={6} className="text-center py-8 text-muted-foreground">
-                                                No active or upcoming subscriptions found
+                                                {includeHistory ? 'No subscription payments found' : 'No active or upcoming subscriptions found'}
                                             </td>
                                         </tr>
                                     ) : (
@@ -362,14 +370,14 @@ export function ActiveSubscriptionsPage() {
                                                 <tr key={sub._id} className="hover:bg-muted/30">
                                                     <td className="px-4 py-3">
                                                         <div>
-                                                            <p className="font-medium text-foreground">{sub.user?.name}</p>
+                                                            <p className="font-medium text-foreground">{sub.user?.name || 'Unknown user'}</p>
                                                             <p className="text-xs text-muted-foreground">{sub.user?.email}</p>
                                                             <p className="text-xs text-muted-foreground">{sub.user?.phone}</p>
                                                         </div>
                                                     </td>
                                                     <td className="px-4 py-3">
-                                                        <span className="font-medium text-foreground">{sub.subscription?.name || 'Unknown plan'}</span>
-                                                        <p className="text-xs text-muted-foreground">{!sub.startDate || Number.isNaN(new Date(sub.startDate).getTime()) ? 'Start date unavailable' : new Date(sub.startDate).getTime() > Date.now() ? `Upcoming · starts ${formatDate(sub.startDate)}` : 'Active'}</p>
+                                                        <span className="font-medium text-foreground">{sub.lockedSubscriptionName || sub.subscription?.name || 'Unknown plan'}</span>
+                                                        <p className="text-xs text-muted-foreground">{sub.paymentStatus !== 'completed' ? `Payment ${sub.paymentStatus || 'unknown'}` : !sub.isActive ? 'Inactive' : new Date(sub.endDate).getTime() < Date.now() ? 'Expired' : !sub.startDate || Number.isNaN(new Date(sub.startDate).getTime()) ? 'Start date unavailable' : new Date(sub.startDate).getTime() > Date.now() ? `Upcoming · starts ${formatDate(sub.startDate)}` : 'Active'}</p>
                                                     </td>
                                                     <td className="px-4 py-3">
                                                         <div className="flex flex-wrap gap-1">
@@ -387,6 +395,7 @@ export function ActiveSubscriptionsPage() {
                                                         )}>
                                                             {sub.isFree ? 'Free' : `₹${sub.amount}`}
                                                         </span>
+                                                        {(sub.razorpayPaymentId || sub.razorpayOrderId || sub.transactionId) && <p className="text-xs text-muted-foreground break-all">{sub.razorpayPaymentId || sub.razorpayOrderId || sub.transactionId}</p>}
                                                     </td>
                                                     <td className="px-4 py-3">
                                                         <div>
@@ -395,7 +404,7 @@ export function ActiveSubscriptionsPage() {
                                                                 'text-xs',
                                                                 daysLeft <= 7 ? 'text-red-500' : daysLeft <= 30 ? 'text-orange-500' : 'text-green-500'
                                                             )}>
-                                                                {daysLeft > 0 ? `${daysLeft} days left` : 'Expired'}
+                                                                {sub.paymentStatus !== 'completed' ? 'Awaiting confirmation' : daysLeft > 0 ? `${daysLeft} days left` : 'Expired'}
                                                             </p>
                                                         </div>
                                                     </td>

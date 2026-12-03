@@ -161,6 +161,9 @@ const bumpVersion = async (base) => {
 // The mobile app's C-Farmer tab was showing blank white space because cached empty/limited responses were served
 const SKIP_BASES = new Set([
     '/api/auth',
+    // Admin views read data written through many app route prefixes, so a
+    // prefix-local cache cannot be invalidated reliably after those writes.
+    '/api/admin',
     '/api/razorpay',
     '/api/zapupi',
     '/api/seed',

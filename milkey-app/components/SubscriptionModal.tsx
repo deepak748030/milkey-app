@@ -93,6 +93,7 @@ export function SubscriptionModal({
                 const pendingResult = await userSubscriptionsApi.createPending({
                     subscriptionId: subscription._id,
                     transactionId: orderId,
+                    paymentProvider: 'razorpay',
                     multiplier
                 });
                 if (!pendingResult.success) {
@@ -111,33 +112,17 @@ export function SubscriptionModal({
         await completePurchase(subscription, multiplier);
     };
 
-    const handleRazorpaySuccess = async (paymentData: any) => {
+    // The checkout endpoint has already verified and activated this payment.
+    const handleRazorpaySuccess = async () => {
         setShowRazorpay(false);
+        useSubscriptionStore.getState().clearCache();
         if (pendingSubscription) {
-            await activatePendingSubscription(paymentData?.paymentId || pendingOrderId);
+            setMultipliers(prev => { const ns = { ...prev }; delete ns[pendingSubscription._id]; return ns; });
+            if (onSubscribe) onSubscribe(pendingSubscription);
         }
         setPendingSubscription(null);
         setPendingOrderId('');
-    };
-
-    const activatePendingSubscription = async (transactionId: string) => {
-        setPurchasing(pendingSubscription?._id || null);
-        try {
-            const res = await userSubscriptionsApi.activatePending({ transactionId });
-            if (res.success) {
-                useSubscriptionStore.getState().clearCache();
-                if (pendingSubscription) {
-                    setMultipliers(prev => {
-                        const ns = { ...prev }; delete ns[pendingSubscription._id]; return ns;
-                    });
-                }
-                if (onSubscribe && pendingSubscription) onSubscribe(pendingSubscription);
-                Alert.alert('Subscription Activated!', 'Your subscription has been activated successfully.', [{ text: 'OK', onPress: onClose }]);
-            }
-        } catch (error: any) {
-            console.error('Failed to activate subscription:', error);
-            Alert.alert('Activation Failed', 'Payment received but activation failed. Please contact support or try reopening the app.', [{ text: 'OK' }]);
-        } finally { setPurchasing(null); }
+        Alert.alert('Subscription Activated!', 'Your payment has been confirmed.', [{ text: 'OK', onPress: onClose }]);
     };
 
     const completePurchase = async (subscription: Subscription, multiplier: number, transactionId?: string) => {

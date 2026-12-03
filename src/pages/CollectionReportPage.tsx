@@ -16,7 +16,7 @@ export function CollectionReportPage() {
 
     const fetchUsers = useCallback(async () => {
         try {
-            const res = await getAdminUsersList()
+            const res = await getAdminUsersList(true)
             if (res.success) setUsers(res.response)
         } catch (e) { console.error(e) }
     }, [])

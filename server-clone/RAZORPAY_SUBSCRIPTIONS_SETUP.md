@@ -1,0 +1,12 @@
+# Razorpay subscription confirmation
+
+These changes need deployment and configuration before they can be checked against live payments. Do not paste keys or webhook secrets into chat, Git, or logs.
+
+1. Configure the clone deployment's `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` with the correct Razorpay account/environment. The existing legacy test-key fallback is not suitable for live payments. Rotate any credentials that have previously been exposed.
+2. **Webhook is optional.** No webhook URL or `RAZORPAY_WEBHOOK_SECRET` is required for checkout verification or app-startup recovery. If one is configured later, set a long random secret in both the deployment and Razorpay, use the clone webhook endpoint, and subscribe to `payment.captured` and `order.paid`.
+3. Deploy `server-clone` and the admin dashboard, then ship an updated app build. The server supports existing checkout clients, but the updated app improves success handling and pending recovery. No app version number was changed automatically.
+4. In Razorpay test mode, test a real captured test payment, a cancelled/failed payment, retries and closing/reopening the app. Check subscription status, payment IDs and dashboard history; check webhook delivery only if configured. Never test with a real charge without approval.
+
+Only an owner-bound Razorpay order whose receipt, amount, currency and captured payment match is activated. Without a webhook, checkout verification confirms captured payments; if confirmation was interrupted, the signed-in app can reconcile bound pending orders on startup. This does not guarantee immediate activation while the app is closed, and recovery requires the app, network and Razorpay API to be available. A configured signed webhook can also confirm payments while the app is closed. Active Subscriptions shows current and upcoming subscriptions by default. Enable payment history to see expired, failed or pending records; pending is **not** proof of payment.
+
+Historical pending records created before order binding may have no stored Razorpay order ID. They cannot be safely auto-matched. Manually compare their internal order/receipt, Razorpay order and payment IDs, amount, user, and capture/refund state with the provider before any recovery; these changes do not backfill or mutate old payment data. Provider outages, lost acknowledgements, concurrent checkout attempts and post-activation notification/commission failures still require monitoring and reconciliation. No live Razorpay, production MongoDB or device test is implied by automated tests.

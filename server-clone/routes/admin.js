@@ -1,5 +1,7 @@
 const express = require('express');
 const { parsePaging, pagingResult } = require('../lib/pagination');
+const { collectionDateFilter } = require('../lib/admin-collection-date');
+const escapeSearch = value => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
@@ -505,8 +507,8 @@ router.get('/users/export', adminAuth, async (req, res) => {
 // GET /api/admin/users/list - Get all users for dropdowns (minimal data)
 router.get('/users/list', adminAuth, async (req, res) => {
     try {
-        const users = await User.find({ isBlocked: false })
-            .select('_id name email phone')
+        const users = await User.find(req.query.includeBlocked === 'true' ? {} : { isBlocked: false })
+            .select('_id name email phone isBlocked')
             .sort({ name: 1 })
             .lean();
 
@@ -1322,20 +1324,15 @@ router.get('/milk-collections', adminAuth, async (req, res) => {
         }
 
         // Date filter
-        if (startDate || endDate) {
-            query.date = {};
-            if (startDate) query.date.$gte = new Date(startDate);
-            if (endDate) {
-                const end = new Date(endDate);
-                end.setHours(23, 59, 59, 999);
-                query.date.$lte = end;
-            }
-        }
+        try {
+            const dateFilter = collectionDateFilter(startDate, endDate);
+            if (dateFilter) query.$and = [dateFilter];
+        } catch (error) { return res.status(400).json({ success: false, message: error.message }); }
 
         // Search filter - by farmer code
         if (search) {
             query.$or = [
-                { farmerCode: { $regex: search, $options: 'i' } }
+                { farmerCode: { $regex: escapeSearch(search), $options: 'i' } }
             ];
         }
 
@@ -1419,24 +1416,19 @@ router.get('/milk-collections/report', adminAuth, async (req, res) => {
             if (!mongoose.isValidObjectId(userId)) return res.status(400).json({ success: false, message: 'Invalid owner.' });
             match.owner = new mongoose.Types.ObjectId(userId);
         }
-        if (startDate || endDate) {
-            match.date = {};
-            if (startDate) match.date.$gte = new Date(startDate);
-            if (endDate) {
-                const end = new Date(endDate);
-                end.setHours(23, 59, 59, 999);
-                match.date.$lte = end;
-            }
-        }
+        try {
+            const dateFilter = collectionDateFilter(startDate, endDate);
+            if (dateFilter) match.$and = [dateFilter];
+        } catch (error) { return res.status(400).json({ success: false, message: error.message }); }
 
         let groupId;
         if (groupBy === 'farmer') {
             const code = { $toUpper: { $trim: { input: { $ifNull: ['$farmerCode', ''] } } } };
             groupId = { owner: '$owner', code, legacyRef: { $cond: [{ $eq: [code, ''] }, '$purchaseFarmer', null] } };
         } else if (groupBy === 'shift') {
-            groupId = { date: { $dateToString: { format: '%Y-%m-%d', date: '$date' } }, shift: '$shift' };
+            groupId = { date: { $dateToString: { format: '%Y-%m-%d', timezone: '+05:30', date: { $convert: { input: '$date', to: 'date', onError: null, onNull: null } }, onNull: 'Unknown date' } }, shift: '$shift' };
         } else {
-            groupId = { $dateToString: { format: '%Y-%m-%d', date: '$date' } };
+            groupId = { $dateToString: { format: '%Y-%m-%d', timezone: '+05:30', date: { $convert: { input: '$date', to: 'date', onError: null, onNull: null } }, onNull: 'Unknown date' } };
         }
 
         const report = await MilkCollection.aggregate([
@@ -1659,9 +1651,9 @@ router.get('/purchase-farmers', adminAuth, async (req, res) => {
         if (userId) query.owner = userId;
         if (search) {
             query.$or = [
-                { code: { $regex: search, $options: 'i' } },
-                { name: { $regex: search, $options: 'i' } },
-                { mobile: { $regex: search, $options: 'i' } }
+                { code: { $regex: escapeSearch(search), $options: 'i' } },
+                { name: { $regex: escapeSearch(search), $options: 'i' } },
+                { mobile: { $regex: escapeSearch(search), $options: 'i' } }
             ];
         }
 
@@ -2878,31 +2870,26 @@ router.get('/register-advances', adminAuth, async (req, res) => {
 
         // Status filter (pending = unpaid, settled = paid)
         if (status === 'pending') {
-            query.status = 'pending';
+            query.status = { $in: ['pending', 'partial'] };
         } else if (status === 'settled') {
             query.status = 'settled';
         }
 
         // Date filter
-        if (startDate || endDate) {
-            query.date = {};
-            if (startDate) query.date.$gte = new Date(startDate);
-            if (endDate) {
-                const end = new Date(endDate);
-                end.setHours(23, 59, 59, 999);
-                query.date.$lte = end;
-            }
-        }
+        try {
+            const dateFilter = collectionDateFilter(startDate, endDate, 'date');
+            if (dateFilter) query.$and = [dateFilter];
+        } catch (error) { return res.status(400).json({ success: false, message: error.message }); }
 
         // First get advances, then filter by farmer search if needed
         let farmerFilter = null;
         if (search) {
             const matchingFarmers = await Farmer.find({
                 $or: [
-                    { code: { $regex: search, $options: 'i' } },
-                    { name: { $regex: search, $options: 'i' } }
+                    { code: { $regex: escapeSearch(search), $options: 'i' } },
+                    { name: { $regex: escapeSearch(search), $options: 'i' } }
                 ],
-                isActive: true
+                ...(userId ? { owner: userId } : {})
             }).select('_id').lean();
 
             farmerFilter = matchingFarmers.map(f => f._id);
@@ -2915,7 +2902,7 @@ router.get('/register-advances', adminAuth, async (req, res) => {
             Advance.find(query)
                 .populate('farmer', 'code name mobile')
                 .populate('owner', 'name email phone')
-                .sort({ date: -1 })
+                .sort({ date: -1, createdAt: -1, _id: -1 })
                 .skip(skip)
                 .limit(limit)
                 .lean()
@@ -2966,22 +2953,17 @@ router.get('/register-payments', adminAuth, async (req, res) => {
         }
 
         // Date filter (on createdAt)
-        if (startDate || endDate) {
-            query.createdAt = {};
-            if (startDate) query.createdAt.$gte = new Date(startDate);
-            if (endDate) {
-                const end = new Date(endDate);
-                end.setHours(23, 59, 59, 999);
-                query.createdAt.$lte = end;
-            }
-        }
+        try {
+            const dateFilter = collectionDateFilter(startDate, endDate, 'createdAt');
+            if (dateFilter) query.$and = [dateFilter];
+        } catch (error) { return res.status(400).json({ success: false, message: error.message }); }
 
         // First get payments, then filter by farmer search if needed
         if (search) {
             const matchingFarmers = await Farmer.find({
                 $or: [
-                    { code: { $regex: search, $options: 'i' } },
-                    { name: { $regex: search, $options: 'i' } }
+                    { code: { $regex: escapeSearch(search), $options: 'i' } },
+                    { name: { $regex: escapeSearch(search), $options: 'i' } }
                 ],
                 ...(userId ? { owner: userId } : {})
             }).select('_id').lean();

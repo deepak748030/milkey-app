@@ -199,6 +199,7 @@ router.post('/webhook', async (req, res) => {
             // Find pending subscription by order ID (stored in transactionId field)
             const pendingSubscription = await UserSubscription.findOne({
                 transactionId: order_id,
+                paymentProvider: { $ne: 'razorpay' },
                 paymentStatus: 'pending'
             });
 
@@ -218,6 +219,7 @@ router.post('/webhook', async (req, res) => {
             // Mark subscription as failed
             const pendingSubscription = await UserSubscription.findOne({
                 transactionId: order_id,
+                paymentProvider: { $ne: 'razorpay' },
                 paymentStatus: 'pending'
             });
 
@@ -281,6 +283,7 @@ router.post('/verify-and-activate', auth, async (req, res) => {
             // Payment is successful, activate subscription
             const subscription = await UserSubscription.findOne({
                 transactionId: orderId,
+                paymentProvider: { $ne: 'razorpay' },
                 user: userId
             });
 

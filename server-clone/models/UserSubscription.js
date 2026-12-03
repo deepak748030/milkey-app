@@ -76,6 +76,10 @@ const userSubscriptionSchema = new mongoose.Schema({
         type: String,
         default: ''
     },
+    paymentProvider: { type: String, enum: ['razorpay', 'zapupi', ''], default: '' },
+    razorpayOrderIds: [{ type: String }],
+    razorpayCreateLock: { type: String, default: '' },
+    razorpayCreateLockAt: { type: Date, default: null },
     razorpayPaymentId: {
         type: String,
         default: ''
