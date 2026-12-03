@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { Search, RefreshCw, UserPlus, Trash2, RotateCcw, AlertTriangle, TableProperties, ChevronDown } from 'lucide-react'
 import { Pagination } from '@/components/Pagination'
 import { collectionRateBasis } from '@/lib/adminFinancial'
@@ -20,6 +20,13 @@ export function CollectionFarmersPage() {
     const [rateSettings, setRateSettings] = useState<AdminRateChartSetting[]>([])
     const [rateLoading, setRateLoading] = useState(false)
     const [rateOpen, setRateOpen] = useState(true)
+    const [ratePage, setRatePage] = useState(1)
+    const [ratePages, setRatePages] = useState(1)
+    const [rateTotal, setRateTotal] = useState(0)
+    const farmersRequest = useRef(0)
+    const ratesRequest = useRef(0)
+    const [farmerError, setFarmerError] = useState('')
+    const [rateError, setRateError] = useState('')
 
     const fetchUsers = useCallback(async () => {
         try {
@@ -29,6 +36,8 @@ export function CollectionFarmersPage() {
     }, [])
 
     const fetchFarmers = useCallback(async () => {
+        const request = ++farmersRequest.current
+        setFarmerError('')
         setLoading(true)
         try {
             const res = await getAdminPurchaseFarmers({
@@ -37,37 +46,45 @@ export function CollectionFarmersPage() {
                 userId: userId || undefined,
                 status
             })
+            if (request !== farmersRequest.current) return
+            if (!res.success) throw new Error('Request failed')
             if (res.success) {
                 setFarmers(res.response.farmers)
                 setPagination(res.response.pagination)
             }
-        } catch (e) { console.error(e) }
-        finally { setLoading(false) }
+        } catch (e) { if (request === farmersRequest.current) { setFarmers([]); setFarmerError('Could not load farmers. Please retry.'); console.error(e) } }
+        finally { if (request === farmersRequest.current) setLoading(false) }
     }, [page, search, userId, status])
 
     useEffect(() => { fetchUsers() }, [fetchUsers])
     useEffect(() => {
         const t = setTimeout(fetchFarmers, 300)
-        return () => clearTimeout(t)
+        return () => { clearTimeout(t); ++farmersRequest.current }
     }, [fetchFarmers])
 
     const fetchRateSettings = useCallback(async () => {
+        const request = ++ratesRequest.current
+        setRateError('')
         setRateLoading(true)
         try {
             const res = await getAdminRateSettingSettings({
-                page: 1, limit: 50,
+                page: ratePage, limit: 50,
                 search: search || undefined,
                 userId: userId || undefined,
             })
-            if (res.success) setRateSettings(res.response.data)
-        } catch (e) { console.error(e) }
-        finally { setRateLoading(false) }
-    }, [search, userId])
+            if (request !== ratesRequest.current) return
+            if (!res.success) throw new Error('Request failed')
+            setRateSettings(res.response.data)
+            setRatePages(res.response.pagination.pages || 1)
+            setRateTotal(res.response.pagination.total || 0)
+        } catch (e) { if (request === ratesRequest.current) { setRateSettings([]); setRateError('Could not load rate settings. Please retry.'); console.error(e) } }
+        finally { if (request === ratesRequest.current) setRateLoading(false) }
+    }, [search, userId, ratePage])
 
     useEffect(() => {
         if (!rateOpen) return
         const t = setTimeout(fetchRateSettings, 300)
-        return () => clearTimeout(t)
+        return () => { clearTimeout(t); ++ratesRequest.current }
     }, [fetchRateSettings, rateOpen])
 
     const handleDelete = async (id: string) => {
@@ -103,11 +120,11 @@ export function CollectionFarmersPage() {
     const formatDate = (d: string) => d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '-'
 
     return (
-        <div className="p-4 sm:p-6 space-y-4 sm:space-y-6">
+        <div className="py-4 sm:p-6 space-y-4 sm:space-y-6">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div>
                     <h1 className="text-2xl font-bold text-foreground">Farmers</h1>
-                    <p className="text-muted-foreground">All purchase farmers across users</p>
+                    <p className="text-muted-foreground">All farmer records across users; unified farmer actions are managed in the app</p>
                 </div>
                 <button onClick={fetchFarmers} className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-lg shadow-sm hover:bg-primary/90 transition-colors">
                     <RefreshCw className="w-4 h-4" /> Refresh
@@ -131,10 +148,10 @@ export function CollectionFarmersPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div className="relative">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                        <input type="text" placeholder="Search by code, name, mobile..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1) }}
+                        <input type="text" placeholder="Search by code, name, mobile..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); setRatePage(1) }}
                             className="w-full pl-10 pr-4 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary" />
                     </div>
-                    <select value={userId} onChange={(e) => { setUserId(e.target.value); setPage(1) }} className="px-4 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary text-sm">
+                    <select value={userId} onChange={(e) => { setUserId(e.target.value); setPage(1); setRatePage(1) }} className="px-4 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary text-sm">
                         <option value="">All Owners</option>
                         {users.map(u => <option key={u._id} value={u._id}>{u.name} - {u.phone}</option>)}
                     </select>
@@ -160,7 +177,7 @@ export function CollectionFarmersPage() {
                         </div>
                     </div>
                     <div className="flex items-center gap-3">
-                        <span className="text-xs text-muted-foreground hidden sm:inline">{rateSettings.length} users</span>
+                        <span className="text-xs text-muted-foreground hidden sm:inline">{rateTotal} users</span>
                         <ChevronDown className={`w-4 h-4 transition-transform ${rateOpen ? '' : '-rotate-90'}`} />
                     </div>
                 </button>
@@ -223,6 +240,10 @@ export function CollectionFarmersPage() {
                 )}
             </div>
 
+            {farmerError && <p role="alert" className="text-destructive text-sm">{farmerError}</p>}
+            {rateError && rateOpen && <p role="alert" className="text-destructive text-sm">{rateError}</p>}
+            {rateOpen && ratePages > 1 && <Pagination page={ratePage} totalPages={ratePages} total={rateTotal} limit={50} onPageChange={setRatePage} />}
+
             {/* Mobile Cards */}
             <div className="md:hidden space-y-3">
                 {loading ? (
@@ -259,15 +280,15 @@ export function CollectionFarmersPage() {
                                     )}
                                     {f.isActive === false ? (
                                         <>
-                                            <button onClick={() => handleRestore(f._id)} disabled={actionLoading} className="p-1.5 hover:bg-green-500/10 rounded-lg transition-colors" title="Restore">
+                                            <button onClick={() => handleRestore(f._id)} disabled={actionLoading || f._adminSource === 'unified'} className="p-1.5 hover:bg-green-500/10 rounded-lg transition-colors" title="Restore">
                                                 <RotateCcw className="w-4 h-4 text-green-600" />
                                             </button>
-                                            <button onClick={() => handlePermanentDelete(f._id)} disabled={actionLoading} className="p-1.5 hover:bg-destructive/10 rounded-lg transition-colors" title="Permanent Delete">
+                                            <button onClick={() => handlePermanentDelete(f._id)} disabled={actionLoading || f._adminSource === 'unified'} className="p-1.5 hover:bg-destructive/10 rounded-lg transition-colors" title="Permanent Delete">
                                                 <AlertTriangle className="w-4 h-4 text-destructive" />
                                             </button>
                                         </>
                                     ) : (
-                                        <button onClick={() => handleDelete(f._id)} disabled={actionLoading} className="p-1.5 hover:bg-destructive/10 rounded-lg transition-colors">
+                                        <button onClick={() => handleDelete(f._id)} disabled={actionLoading || f._adminSource === 'unified'} className="p-1.5 hover:bg-destructive/10 rounded-lg transition-colors">
                                             <Trash2 className="w-4 h-4 text-destructive" />
                                         </button>
                                     )}
@@ -361,7 +382,7 @@ export function CollectionFarmersPage() {
                                                 <div className="flex items-center justify-center gap-1">
                                                     <button
                                                         onClick={() => handleRestore(f._id)}
-                                                        disabled={actionLoading}
+                                                        disabled={actionLoading || f._adminSource === 'unified'}
                                                         className="p-2 hover:bg-green-500/10 rounded-lg transition-colors"
                                                         title="Restore farmer"
                                                     >
@@ -369,7 +390,7 @@ export function CollectionFarmersPage() {
                                                     </button>
                                                     <button
                                                         onClick={() => handlePermanentDelete(f._id)}
-                                                        disabled={actionLoading}
+                                                        disabled={actionLoading || f._adminSource === 'unified'}
                                                         className="p-2 hover:bg-destructive/10 rounded-lg transition-colors"
                                                         title="Permanent Delete"
                                                     >
@@ -379,7 +400,7 @@ export function CollectionFarmersPage() {
                                             ) : (
                                                 <button
                                                     onClick={() => handleDelete(f._id)}
-                                                    disabled={actionLoading}
+                                                    disabled={actionLoading || f._adminSource === 'unified'}
                                                     className="p-2 hover:bg-destructive/10 rounded-lg transition-colors"
                                                     title="Delete farmer"
                                                 >

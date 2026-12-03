@@ -2,6 +2,7 @@ const express = require('express');
 const { parsePaging, pagingResult } = require('../lib/pagination');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
+const mongoose = require('mongoose');
 const crypto = require('crypto');
 const Admin = require('../models/Admin');
 const User = require('../models/User');
@@ -1344,12 +1345,12 @@ router.get('/milk-collections', adminAuth, async (req, res) => {
             MilkCollection.find(query)
                 .populate('purchaseFarmer', 'code name mobile')
                 .populate('owner', 'name email phone')
-                .sort({ date: -1, createdAt: -1 })
+                .sort({ date: -1, createdAt: -1, _id: -1 })
                 .skip(skip)
                 .limit(limit)
                 .lean(),
             MilkCollection.aggregate([
-                { $match: query },
+                { $match: { ...query, ...(userId ? { owner: new mongoose.Types.ObjectId(userId) } : {}) } },
                 {
                     $group: {
                         _id: null,
@@ -1360,6 +1361,26 @@ router.get('/milk-collections', adminAuth, async (req, res) => {
             ])
         ]);
 
+        // New app entries can be code-only. Resolve their farmer within the
+        // same owner, without changing stored data or trusting code globally.
+        const codeConditions = collections.filter(row => !row.purchaseFarmer && row.farmerCode && row.owner?._id).map(row => ({
+            owner: row.owner._id,
+            code: new RegExp(`^\\s*${String(row.farmerCode).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'i')
+        }));
+        if (codeConditions.length) {
+            const [unified, legacy] = await Promise.all([
+                Farmer.find({ type: { $ne: 'member' }, $or: codeConditions }).select('owner code name mobile').lean(),
+                PurchaseFarmer.find({ $or: codeConditions }).select('owner code name mobile').lean()
+            ]);
+            const byCode = new Map();
+            for (const farmer of [...legacy, ...unified]) byCode.set(`${String(farmer.owner)}:${String(farmer.code || '').trim().toUpperCase()}`, farmer);
+            for (const row of collections) {
+                if (!row.purchaseFarmer && row.owner?._id && row.farmerCode) {
+                    const farmer = byCode.get(`${String(row.owner._id)}:${String(row.farmerCode).trim().toUpperCase()}`);
+                    if (farmer) row.purchaseFarmer = { _id: farmer._id, code: farmer.code, name: farmer.name, mobile: farmer.mobile };
+                }
+            }
+        }
         const pages = Math.ceil(total / limit);
 
         res.json({
@@ -1394,7 +1415,10 @@ router.get('/milk-collections/report', adminAuth, async (req, res) => {
         const { startDate, endDate, userId, groupBy = 'date' } = req.query;
 
         const match = {};
-        if (userId) match.owner = require('mongoose').Types.ObjectId(userId);
+        if (userId) {
+            if (!mongoose.isValidObjectId(userId)) return res.status(400).json({ success: false, message: 'Invalid owner.' });
+            match.owner = new mongoose.Types.ObjectId(userId);
+        }
         if (startDate || endDate) {
             match.date = {};
             if (startDate) match.date.$gte = new Date(startDate);
@@ -1407,7 +1431,8 @@ router.get('/milk-collections/report', adminAuth, async (req, res) => {
 
         let groupId;
         if (groupBy === 'farmer') {
-            groupId = '$purchaseFarmer';
+            const code = { $toUpper: { $trim: { input: { $ifNull: ['$farmerCode', ''] } } } };
+            groupId = { owner: '$owner', code, legacyRef: { $cond: [{ $eq: [code, ''] }, '$purchaseFarmer', null] } };
         } else if (groupBy === 'shift') {
             groupId = { date: { $dateToString: { format: '%Y-%m-%d', date: '$date' } }, shift: '$shift' };
         } else {
@@ -1430,15 +1455,39 @@ router.get('/milk-collections/report', adminAuth, async (req, res) => {
             { $sort: { _id: -1 } }
         ]);
 
-        // If grouped by farmer, populate farmer names
-        if (groupBy === 'farmer') {
-            const farmerIds = report.map(r => r._id).filter(Boolean);
-            const farmers = await PurchaseFarmer.find({ _id: { $in: farmerIds } }).select('code name mobile').lean();
-            const farmerMap = {};
-            farmers.forEach(f => { farmerMap[f._id.toString()] = f; });
-            report.forEach(r => {
-                r.farmer = r._id ? farmerMap[r._id.toString()] || null : null;
-            });
+        // Resolve names by owner and code; legacy entries without a code retain
+        // their purchaseFarmer reference. Unknown/deleted names keep their code.
+        if (groupBy === 'farmer' && report.length) {
+            const codeConditions = report.filter(r => r._id?.owner && r._id.code).map(r => ({
+                owner: r._id.owner,
+                code: new RegExp(`^\\s*${String(r._id.code).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'i')
+            }));
+            const legacyIds = report.map(r => r._id?.legacyRef).filter(Boolean);
+            // Bound each query so a large report does not exceed MongoDB's
+            // command size limit.
+            const unified = [], legacy = [];
+            for (let i = 0; i < codeConditions.length; i += 200) {
+                const batch = codeConditions.slice(i, i + 200);
+                const [current, old] = await Promise.all([
+                    Farmer.find({ type: { $ne: 'member' }, $or: batch }).select('owner code name mobile').lean(),
+                    PurchaseFarmer.find({ $or: batch }).select('owner code name mobile').lean()
+                ]);
+                unified.push(...current); legacy.push(...old);
+            }
+            for (let i = 0; i < legacyIds.length; i += 200) {
+                legacy.push(...await PurchaseFarmer.find({ _id: { $in: legacyIds.slice(i, i + 200) } }).select('owner code name mobile').lean());
+            }
+            const byCode = new Map();
+            const byId = new Map();
+            for (const farmer of [...legacy, ...unified]) {
+                byCode.set(`${String(farmer.owner)}:${String(farmer.code || '').trim().toUpperCase()}`, farmer);
+                byId.set(String(farmer._id), farmer);
+            }
+            for (const row of report) {
+                const { owner, code, legacyRef } = row._id || {};
+                row.farmer = (code ? byCode.get(`${String(owner)}:${code}`) : byId.get(String(legacyRef))) ||
+                    (code ? { code, name: 'Unknown' } : null);
+            }
         }
 
         // Overall totals
@@ -1603,7 +1652,7 @@ router.get('/purchase-farmers', adminAuth, async (req, res) => {
         const status = req.query.status || 'active'; // active | deleted | all
 
         const query = {};
-        if (status === 'active') query.isActive = true;
+        if (status === 'active') query.isActive = { $ne: false };
         else if (status === 'deleted') query.isActive = false;
         // 'all' = no isActive filter
 
@@ -1616,15 +1665,34 @@ router.get('/purchase-farmers', adminAuth, async (req, res) => {
             ];
         }
 
-        const [total, farmers] = await Promise.all([
-            PurchaseFarmer.countDocuments(query),
-            PurchaseFarmer.find(query)
-                .populate('owner', 'name email phone')
-                .sort({ createdAt: -1 })
-                .skip(skip)
-                .limit(limit)
-                .lean()
+        if (userId && !mongoose.isValidObjectId(userId)) return res.status(400).json({ success: false, message: 'Invalid owner.' });
+        const match = { ...query, ...(userId ? { owner: new mongoose.Types.ObjectId(userId) } : {}) };
+        // Unified Farmer is the active app model. Preserve legacy-only records,
+        // but do not show the old split-model companion of the same owner/code twice.
+        const [result] = await Farmer.aggregate([
+            { $match: { ...match, type: { $ne: 'member' } } },
+            { $addFields: { _adminSource: 'unified' } },
+            { $unionWith: { coll: PurchaseFarmer.collection.name, pipeline: [
+                { $match: match },
+                { $lookup: { from: Farmer.collection.name, let: { owner: '$owner', code: '$code' }, pipeline: [
+                    { $match: { type: { $ne: 'member' }, $expr: { $and: [
+                        { $eq: ['$owner', '$$owner'] },
+                        { $eq: [
+                            { $toUpper: { $trim: { input: { $ifNull: ['$code', ''] } } } },
+                            { $toUpper: { $trim: { input: { $ifNull: ['$$code', ''] } } } }
+                        ] }
+                    ] } } }, { $limit: 1 }
+                ], as: '_unified' } },
+                { $match: { '_unified.0': { $exists: false } } },
+                { $project: { _unified: 0 } },
+                { $addFields: { _adminSource: 'legacy' } }
+            ] } },
+            { $sort: { createdAt: -1, _id: -1, _adminSource: 1 } },
+            { $facet: { data: [{ $skip: skip }, { $limit: limit }], count: [{ $count: 'total' }] } }
         ]);
+        const farmers = result?.data || [];
+        const total = result?.count?.[0]?.total || 0;
+        await Farmer.populate(farmers, { path: 'owner', select: 'name email phone' });
 
         res.json({
             success: true,
@@ -2093,12 +2161,12 @@ router.get('/selling-entries', adminAuth, async (req, res) => {
             SellingEntry.find(query)
                 .populate('member', 'name mobile ratePerLiter')
                 .populate('owner', 'name email phone')
-                .sort({ date: -1, createdAt: -1 })
+                .sort({ date: -1, createdAt: -1, _id: -1 })
                 .skip(skip)
                 .limit(limit)
                 .lean(),
             SellingEntry.aggregate([
-                { $match: query },
+                { $match: { ...query, ...(userId ? { owner: new mongoose.Types.ObjectId(userId) } : {}), ...(memberId ? { member: new mongoose.Types.ObjectId(memberId) } : {}) } },
                 {
                     $group: {
                         _id: null,
@@ -2299,12 +2367,12 @@ router.get('/member-payments', adminAuth, async (req, res) => {
             MemberPayment.find(query)
                 .populate('member', 'name mobile')
                 .populate('owner', 'name email phone')
-                .sort({ date: -1, createdAt: -1 })
+                .sort({ date: -1, createdAt: -1, _id: -1 })
                 .skip(skip)
                 .limit(limit)
                 .lean(),
             MemberPayment.aggregate([
-                { $match: query },
+                { $match: { ...query, ...(userId ? { owner: new mongoose.Types.ObjectId(userId) } : {}), ...(memberId ? { member: new mongoose.Types.ObjectId(memberId) } : {}) } },
                 {
                     $group: {
                         _id: null,
@@ -2434,7 +2502,7 @@ router.get('/selling-report', adminAuth, async (req, res) => {
         // Get all unpaid selling entries grouped by member with latest date (Till date)
         const entryQuery = { isPaid: false };
         if (userId) {
-            entryQuery.owner = userId;
+            entryQuery.owner = new mongoose.Types.ObjectId(userId);
         }
 
         const unpaidEntriesAggregation = await SellingEntry.aggregate([
@@ -2458,7 +2526,7 @@ router.get('/selling-report', adminAuth, async (req, res) => {
         // Get last payment date for each member
         const paymentQuery = {};
         if (userId) {
-            paymentQuery.owner = userId;
+            paymentQuery.owner = new mongoose.Types.ObjectId(userId);
         }
 
         const lastPaymentsAggregation = await MemberPayment.aggregate([
@@ -2915,7 +2983,7 @@ router.get('/register-payments', adminAuth, async (req, res) => {
                     { code: { $regex: search, $options: 'i' } },
                     { name: { $regex: search, $options: 'i' } }
                 ],
-                isActive: true
+                ...(userId ? { owner: userId } : {})
             }).select('_id').lean();
 
             query.farmer = { $in: matchingFarmers.map(f => f._id) };
@@ -2927,7 +2995,7 @@ router.get('/register-payments', adminAuth, async (req, res) => {
             Payment.find(query)
                 .populate('farmer', 'code name mobile')
                 .populate('owner', 'name email phone')
-                .sort({ createdAt: -1 })
+                .sort({ createdAt: -1, _id: -1 })
                 .skip(skip)
                 .limit(limit)
                 .lean()

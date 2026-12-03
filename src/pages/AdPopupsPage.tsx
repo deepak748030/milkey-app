@@ -24,11 +24,12 @@ export function AdPopupsPage() {
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const openModal = (b?: AdPopupAdmin) => {
+    setUploadLoading(false)
     if (b) { setEditing(b); setFormData({ title:b.title, subtitle:b.subtitle||'', image:b.image, linkType:(b.linkType as any)||'none', linkValue:b.linkValue||'', order:b.order||0 }); setImagePreview(b.image); }
     else { setEditing(null); const max = adPopups.length? Math.max(...adPopups.map(x=>x.order||0)):-1; setFormData({ title:'', subtitle:'', image:'', linkType:'none', linkValue:'', order:max+1 }); setImagePreview(''); }
     setShowModal(true)
   }
-  const closeModal = () => { setShowModal(false); setEditing(null); setFormData({ title:'', subtitle:'', image:'', linkType:'none', linkValue:'', order:0 }); setImagePreview(''); }
+  const closeModal = () => { setUploadLoading(false); setShowModal(false); setEditing(null); setFormData({ title:'', subtitle:'', image:'', linkType:'none', linkValue:'', order:0 }); setImagePreview(''); }
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!formData.title.trim()) formData.title = `Ad ${Date.now()}`

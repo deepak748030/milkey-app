@@ -189,7 +189,7 @@ export function Purchase() {
     }
 
     return (
-        <div className="p-4 sm:p-6 space-y-4 sm:space-y-6">
+        <div className="py-4 sm:p-6 space-y-4 sm:space-y-6">
             {/* Header */}
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div>
@@ -213,11 +213,11 @@ export function Purchase() {
                 </div>
                 <div className="bg-card rounded-lg border border-border p-3 sm:p-4">
                     <p className="text-xs sm:text-sm text-muted-foreground">Total Quantity</p>
-                    <p className="text-xl sm:text-2xl font-bold text-primary">{userId ? 'Unavailable for selected owner' : `${totals.quantity.toFixed(2)} L`}</p>
+                    <p className="text-xl sm:text-2xl font-bold text-primary">{`${totals.quantity.toFixed(2)} L`}</p>
                 </div>
                 <div className="bg-card rounded-lg border border-border p-3 sm:p-4">
                     <p className="text-xs sm:text-sm text-muted-foreground">Total Amount</p>
-                    <p className="text-xl sm:text-2xl font-bold text-green-600">{userId ? 'Unavailable for selected owner' : `₹${totals.amount.toFixed(2)}`}</p>
+                    <p className="text-xl sm:text-2xl font-bold text-green-600">{`₹${totals.amount.toFixed(2)}`}</p>
                 </div>
             </div>}
 

@@ -104,6 +104,7 @@ const uploadToCloudinary = async (base64Image, folder = 'milkey') => {
                     error: error.message
                 });
             });
+            req.setTimeout(45000, () => req.destroy(new Error('Cloudinary upload timed out. Please try again.')));
 
             req.write(formData);
             req.end();

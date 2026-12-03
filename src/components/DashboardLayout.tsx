@@ -314,7 +314,7 @@ export function DashboardLayout() {
 
         {/* Content */}
         <main className="flex-1 overflow-y-auto bg-muted/30">
-          <div className="p-4 lg:p-8 max-w-[1600px] mx-auto w-full">
+          <div className="px-[6px] py-4 sm:p-4 lg:p-8 max-w-[1600px] mx-auto w-full">
             <Outlet />
           </div>
         </main>

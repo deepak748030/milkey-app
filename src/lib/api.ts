@@ -1210,6 +1210,7 @@ export interface AdminMilkCollection {
 
 // Admin Purchase Farmers
 export interface AdminPurchaseFarmer {
+    _adminSource?: 'unified' | 'legacy'
     _id: string
     code: string
     name: string
@@ -1772,7 +1773,7 @@ export const toggleAdminProductSubscription = async (id: string) => {
 }
 
 // Image Upload API
-export const uploadImage = async (imageBase64: string, folder?: string): Promise<{
+export const uploadImage = async (imageBase64: string, folder?: string, options?: { signal?: AbortSignal; timeout?: number }): Promise<{
     success: boolean
     message?: string
     response?: {
@@ -1780,7 +1781,7 @@ export const uploadImage = async (imageBase64: string, folder?: string): Promise
         public_id: string
     }
 }> => {
-    const response = await api.post('/admin/upload', { image: imageBase64, folder })
+    const response = await api.post('/admin/upload', { image: imageBase64, folder }, options)
     return response.data
 }
 

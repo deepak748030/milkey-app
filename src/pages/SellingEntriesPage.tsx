@@ -175,8 +175,8 @@ export function SellingEntriesPage() {
                 </div>
                 {!loadError && !loading && <div className="flex flex-wrap gap-4 text-sm text-muted-foreground">
                     <span>Total: <span className="font-medium text-foreground">{total}</span> entries</span>
-                    <span>Qty: <span className="font-medium text-foreground">{userId || memberId ? 'Unavailable for selected owner/customer' : `${totals.totalQuantity.toFixed(2)} L`}</span></span>
-                    <span>Amount: <span className="font-medium text-foreground">{userId || memberId ? 'Unavailable for selected owner/customer' : formatCurrency(totals.amount)}</span></span>
+                    <span>Qty: <span className="font-medium text-foreground">{`${totals.totalQuantity.toFixed(2)} L`}</span></span>
+                    <span>Amount: <span className="font-medium text-foreground">{formatCurrency(totals.amount)}</span></span>
                 </div>}
             </div>
 
