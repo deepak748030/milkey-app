@@ -9,6 +9,10 @@ const MemberPayment = require('../models/MemberPayment');
 const auth = require('../middleware/auth');
 const { requireSubscription } = require('../middleware/subscription');
 
+// Customer search accepts free text, so regex metacharacters must be escaped:
+// "(" or "[" would otherwise build an invalid RegExp and fail the request.
+const escapeRegExp = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 // GET /api/members/balance-report - Get all members with balance calculated from unpaid entries
 router.get('/balance-report', auth, async (req, res) => {
     try {
@@ -145,11 +149,15 @@ router.get('/', auth, async (req, res) => {
         else if (includeInactive !== 'true') query.isActive = true;
 
         if (search) {
-            // Search by both name and mobile number
-            query.$or = [
-                { name: { $regex: search, $options: 'i' } },
-                { mobile: { $regex: search, $options: 'i' } }
-            ];
+            // Search by both name and mobile number (literal, case-insensitive)
+            const term = String(Array.isArray(search) ? search[0] : search).trim().slice(0, 80);
+            if (term) {
+                const pattern = escapeRegExp(term);
+                query.$or = [
+                    { name: { $regex: pattern, $options: 'i' } },
+                    { mobile: { $regex: pattern, $options: 'i' } }
+                ];
+            }
         }
 
         const limitNum = parseInt(limit) ? Math.min(100, Math.max(1, parseInt(limit))) : 0;

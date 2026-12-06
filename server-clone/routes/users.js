@@ -44,7 +44,7 @@ router.get('/stats', auth, async (req, res) => {
                 { $group: { _id: null, total: { $sum: '$totalAmount' } } }
             ]),
             Advance.aggregate([
-                { $match: { owner: req.userId, status: 'pending' } },
+                { $match: { owner: req.userId, status: 'pending', isDeleted: { $ne: true } } },
                 { $group: { _id: null, total: { $sum: '$amount' } } }
             ])
         ]);

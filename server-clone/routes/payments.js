@@ -260,10 +260,13 @@ router.get('/farmer-summary/:farmerCode', auth, async (req, res) => {
             }
         ]);
 
-        // Get pending advances (all pending, not filtered by date)
+        // Get pending advances (all pending, not filtered by date).
+        // Deleted advances stay in the DB for settlement history but must not be
+        // shown or deducted again, so they are excluded here.
         const pendingAdvances = await Advance.find({
             farmer: farmer._id,
             owner: req.userId,
+            isDeleted: { $ne: true },
             status: { $in: ['pending', 'partial'] }
         }).sort({ date: 1 });
 
@@ -361,7 +364,7 @@ async function createSplitSettlement(req, res) {
             }).sort({ date: 1 }).session(session);
             const split = createSplit(unpaid, entriesAmount, extraMilkAmount, totalMilkAmount);
             if (!split) fail(409, 'Milk entries or amounts changed. Refresh the farmer and try again.');
-            const advances = await Advance.find({ farmer: farmer._id, owner: req.userId, status: { $in: ['pending', 'partial'] } }).sort({ date: 1 }).session(session);
+            const advances = await Advance.find({ farmer: farmer._id, owner: req.userId, isDeleted: { $ne: true }, status: { $in: ['pending', 'partial'] } }).sort({ date: 1 }).session(session);
             const advanceAmount = advances.reduce((sum, row) => sum + (row.amount - row.settledAmount), 0);
             const previousBalance = farmer.currentBalance || 0;
             if (cents(expectedAdvance) !== cents(advanceAmount) || cents(expectedBalance) !== cents(previousBalance)) {
@@ -491,10 +494,11 @@ router.post('/', auth, requireSubscription('register'), async (req, res) => {
         }
         const unpaidCollections = await MilkCollection.find(unpaidQuery).sort({ date: 1 });
 
-        // Get pending advances
+        // Get pending advances (deleted rows are history, never deductions)
         const pendingAdvances = await Advance.find({
             farmer: farmer._id,
             owner: req.userId,
+            isDeleted: { $ne: true },
             status: { $in: ['pending', 'partial'] }
         }).sort({ date: 1 });
 

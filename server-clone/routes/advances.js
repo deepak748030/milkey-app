@@ -200,7 +200,8 @@ router.put('/:id/settle', auth, requireSubscription('register'), async (req, res
 
         const advance = await Advance.findOne({
             _id: req.params.id,
-            owner: req.userId
+            owner: req.userId,
+            isDeleted: { $ne: true }
         }).populate('farmer');
 
         if (!advance) {
@@ -248,7 +249,8 @@ router.delete('/:id', auth, requireSubscription('register'), async (req, res) =>
     try {
         const advance = await Advance.findOne({
             _id: req.params.id,
-            owner: req.userId
+            owner: req.userId,
+            isDeleted: { $ne: true }
         });
 
         if (!advance) {
@@ -258,12 +260,16 @@ router.delete('/:id', auth, requireSubscription('register'), async (req, res) =>
             });
         }
 
-        // Update farmer pending amount
-        if (advance.status === 'pending') {
-            const farmer = await Farmer.findById(advance.farmer);
-            if (farmer) {
-                farmer.pendingAmount = Math.max(0, farmer.pendingAmount - advance.amount);
-                await farmer.save();
+        // Release only what is still pending: a partially settled advance keeps
+        // its settled part, a fully settled one has nothing left to release.
+        if (advance.status === 'pending' || advance.status === 'partial') {
+            const outstanding = Math.max(0, Number(advance.amount || 0) - Number(advance.settledAmount || 0));
+            if (outstanding > 0) {
+                const farmer = await Farmer.findById(advance.farmer);
+                if (farmer) {
+                    farmer.pendingAmount = Math.max(0, Number(farmer.pendingAmount || 0) - outstanding);
+                    await farmer.save();
+                }
             }
         }
 
