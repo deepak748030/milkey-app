@@ -1098,13 +1098,25 @@ export default function RegisterScreen() {
     };
 
     // Delete advance
-    const handleDeleteAdvance = async (id: string, farmerName: string) => {
+    const handleDeleteAdvance = async (id: string, farmerName: string, farmerCode?: string) => {
         showConfirm('Delete Advance', `Are you sure you want to delete this advance for ${farmerName}?`, async () => {
             setConfirmVisible(false);
             const res = await advancesApi.delete(id);
             if (res.success) {
                 showAlert('Success', 'Advance deleted successfully');
                 fetchData();
+                // The Payments tab keeps this farmer's pending advances in memory;
+                // refresh it so a deleted advance disappears there too.
+                if (paymentFarmer && (!farmerCode || paymentFarmer.farmer.code === farmerCode)) {
+                    try {
+                        const summaryRes = await paymentsApi.getFarmerSummary(
+                            paymentFarmer.farmer.code, dateStart, dateEnd, TZ_OFFSET_MINUTES
+                        );
+                        if (summaryRes.success && summaryRes.response) setPaymentFarmer(summaryRes.response);
+                    } catch {
+                        // Best effort: the tab refetches when the farmer code is entered again.
+                    }
+                }
             } else {
                 showAlert('Error', res.message || 'Failed to delete advance');
             }
@@ -2087,7 +2099,7 @@ export default function RegisterScreen() {
                                 <View style={{ flex: 0.5, alignItems: 'center', justifyContent: 'center' }}>
                                     <Pressable
                                         style={styles.deleteBtn}
-                                        onPress={() => handleDeleteAdvance((item as any)?._id, item?.farmer?.name || 'Unknown')}
+                                        onPress={() => handleDeleteAdvance((item as any)?._id, item?.farmer?.name || 'Unknown', item?.farmer?.code)}
                                     >
                                         <Trash2 size={14} color={colors.destructive} />
                                     </Pressable>
