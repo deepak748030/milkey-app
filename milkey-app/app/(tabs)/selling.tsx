@@ -39,6 +39,62 @@ import { StatusAction } from '@/components/common/StatusAction';
 
 type TabType = SellingTab;
 
+// The screen keeps only the first page (10) of customers in memory for previews,
+// so filtering that array made every customer past page 1 unfindable by search.
+// Search boxes therefore ask the API (name + mobile, active + inactive) and only
+// merge the local rows in for instant feedback.
+const MEMBER_SEARCH_LIMIT = 20;
+
+const matchesMemberQuery = (member: Member, query: string) => {
+    const term = query.trim().toLowerCase();
+    if (!term) return true;
+    return (member.name || '').toLowerCase().includes(term)
+        || (member.mobile || '').toLowerCase().includes(term);
+};
+
+const mergeMembers = (local: Member[], remote: Member[], limit: number) => {
+    const seen = new Set<string>();
+    const merged: Member[] = [];
+    for (const member of [...local, ...remote]) {
+        if (!member?._id || seen.has(member._id)) continue;
+        seen.add(member._id);
+        merged.push(member);
+        if (merged.length >= limit) break;
+    }
+    return merged;
+};
+
+// Debounced server-side customer search used by the entry, filter and payment pickers.
+function useMemberSearch(query: string) {
+    const [results, setResults] = useState<Member[]>([]);
+    const [searching, setSearching] = useState(false);
+    const requestRef = useRef(0);
+
+    useEffect(() => {
+        const term = query.trim();
+        const requestId = ++requestRef.current;
+        if (!term) {
+            setResults([]);
+            setSearching(false);
+            return;
+        }
+        setSearching(true);
+        membersApi.getAll({ search: term, includeInactive: true, limit: MEMBER_SEARCH_LIMIT, page: 1 })
+            .then(res => {
+                if (requestRef.current !== requestId) return;
+                setResults(res.success ? res.response?.data || [] : []);
+            })
+            .catch(() => {
+                if (requestRef.current === requestId) setResults([]);
+            })
+            .finally(() => {
+                if (requestRef.current === requestId) setSearching(false);
+            });
+    }, [query]);
+
+    return { results, searching };
+}
+
 // Helper to group entries by date and member for combined M/E display insets.bottom milk amount
 interface GroupedEntry {
     date: string;
@@ -274,26 +330,31 @@ export default function SellingScreen() {
     const debouncedSearchMember = useDebounce(searchMember, 150);
     const debouncedRecentMemberSearch = useDebounce(recentMemberSearch, 150);
     const debouncedReportMemberSearch = useDebounce(reportMemberSearch, 150);
+    const debouncedPaymentMemberSearch = useDebounce(paymentMemberSearch, 150);
 
-    // Filtered members for search - auto suggest (using debounced value)
-    // Filtered members for search - by name only
+    // Server-side lookups so customers outside the loaded first page are found
+    const entryMemberSearch = useMemberSearch(debouncedSearchMember);
+    const recentMemberSearchHits = useMemberSearch(debouncedRecentMemberSearch);
+    const paymentMemberSearchHits = useMemberSearch(selectedPaymentMember ? '' : debouncedPaymentMemberSearch);
+
+    // Filtered members for search - auto suggest (using debounced value + API results)
     const filteredMembers = useMemo(() => {
-        if (!debouncedSearchMember.trim()) return members.slice(0, 10);
-        const query = debouncedSearchMember.toLowerCase();
-        return members.filter(m =>
-            m.name.toLowerCase().includes(query)
-        ).slice(0, 10);
-    }, [members, debouncedSearchMember]);
+        const query = debouncedSearchMember.trim();
+        if (!query) return members.slice(0, 10);
+        const local = members.filter(m => matchesMemberQuery(m, query));
+        return mergeMembers(local, entryMemberSearch.results, 10);
+    }, [members, debouncedSearchMember, entryMemberSearch.results]);
 
     const totalQuantity = (parseFloat(mornQty) || 0) + (parseFloat(eveQty) || 0);
     const totalAmount = totalQuantity * (parseFloat(rate) || 0);
 
     // Filtered members for recent entries dropdown (using debounced value)
     const filteredRecentMembers = useMemo(() => {
-        if (!debouncedRecentMemberSearch.trim()) return members.slice(0, 15);
-        const query = debouncedRecentMemberSearch.toLowerCase();
-        return members.filter(m => m.name.toLowerCase().includes(query)).slice(0, 15);
-    }, [members, debouncedRecentMemberSearch]);
+        const query = debouncedRecentMemberSearch.trim();
+        if (!query) return members.slice(0, 15);
+        const local = members.filter(m => matchesMemberQuery(m, query));
+        return mergeMembers(local, recentMemberSearchHits.results, 15);
+    }, [members, debouncedRecentMemberSearch, recentMemberSearchHits.results]);
 
     // Filtered balance report data for report member dropdown (using debounced value)
     const filteredReportMembers = useMemo(() => {
@@ -777,12 +838,13 @@ export default function SellingScreen() {
         setMemberSummary(null);
     };
 
-    // Filtered members for payment search
+    // Filtered members for payment search (local first page + server results)
     const filteredPaymentMembers = useMemo(() => {
-        if (!paymentMemberSearch.trim()) return members.slice(0, 10);
-        const query = paymentMemberSearch.toLowerCase();
-        return members.filter(m => m.name.toLowerCase().includes(query)).slice(0, 10);
-    }, [members, paymentMemberSearch]);
+        const query = paymentMemberSearch.trim();
+        if (!query) return members.slice(0, 10);
+        const local = members.filter(m => matchesMemberQuery(m, query));
+        return mergeMembers(local, paymentMemberSearchHits.results, 10);
+    }, [members, paymentMemberSearch, paymentMemberSearchHits.results]);
 
     // Save member
     const handleSaveMember = async () => {
@@ -1786,20 +1848,27 @@ export default function SellingScreen() {
                         </Pressable>
                     ))}
                     {filteredMembers.length === 0 && (
-                        <View style={styles.dropdownEmptyContainer}>
-                            <Text style={styles.dropdownEmpty}>No customers found</Text>
-                            <Pressable
-                                style={styles.addNewBtn}
-                                onPress={() => {
-                                    setShowSuggestions(false);
-                                    setMemberName(searchMember);
-                                    setShowMemberModal(true);
-                                }}
-                            >
-                                <Plus size={14} color={colors.primary} />
-                                <Text style={styles.addNewBtnText}>Add New Customer</Text>
-                            </Pressable>
-                        </View>
+                        entryMemberSearch.searching ? (
+                            <View style={styles.dropdownEmptyContainer}>
+                                <ActivityIndicator size="small" color={colors.primary} />
+                                <Text style={styles.dropdownEmpty}>Searching…</Text>
+                            </View>
+                        ) : (
+                            <View style={styles.dropdownEmptyContainer}>
+                                <Text style={styles.dropdownEmpty}>No customers found</Text>
+                                <Pressable
+                                    style={styles.addNewBtn}
+                                    onPress={() => {
+                                        setShowSuggestions(false);
+                                        setMemberName(searchMember);
+                                        setShowMemberModal(true);
+                                    }}
+                                >
+                                    <Plus size={14} color={colors.primary} />
+                                    <Text style={styles.addNewBtnText}>Add New Customer</Text>
+                                </Pressable>
+                            </View>
+                        )
                     )}
                 </ScrollView>
             </View>
@@ -1825,7 +1894,7 @@ export default function SellingScreen() {
                     <Search size={16} color={colors.mutedForeground} />
                     <TextInput
                         style={styles.searchTextInput}
-                        placeholder="Search customer by name..."
+                        placeholder="Search customer by name or mobile..."
                         value={searchMember}
                         onChangeText={(text) => {
                             setSearchMember(text);
@@ -2128,7 +2197,7 @@ export default function SellingScreen() {
                     <Search size={16} color={colors.mutedForeground} />
                     <TextInput
                         style={styles.searchTextInput}
-                        placeholder="Search customer by name..."
+                        placeholder="Search customer by name or mobile..."
                         value={paymentMemberSearch}
                         onChangeText={(text) => {
                             setPaymentMemberSearch(text);
@@ -2166,7 +2235,14 @@ export default function SellingScreen() {
                     <View style={styles.suggestionDropdown}>
                         <ScrollView style={{ maxHeight: 180 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">
                             {filteredPaymentMembers.length === 0 ? (
-                                <Text style={styles.emptyText}>No customers found</Text>
+                                paymentMemberSearchHits.searching ? (
+                                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 12 }}>
+                                        <ActivityIndicator size="small" color={colors.primary} />
+                                        <Text style={styles.emptyText}>Searching…</Text>
+                                    </View>
+                                ) : (
+                                    <Text style={styles.emptyText}>No customers found</Text>
+                                )
                             ) : (
                                 filteredPaymentMembers.map((member) => (
                                     <Pressable
