@@ -36,64 +36,9 @@ import { sellingBalanceReportRow } from '@/lib/sellingBalanceReportPrint';
 import { getThermalSlipLabels } from '@/lib/printTranslations';
 import { ListStatus, StatusCounts, StatusFilter } from '@/components/common/StatusFilter';
 import { StatusAction } from '@/components/common/StatusAction';
+import { matchesMemberQuery, mergeMembers, useMemberSearch } from '@/lib/memberSearch';
 
 type TabType = SellingTab;
-
-// The screen keeps only the first page (10) of customers in memory for previews,
-// so filtering that array made every customer past page 1 unfindable by search.
-// Search boxes therefore ask the API (name + mobile, active + inactive) and only
-// merge the local rows in for instant feedback.
-const MEMBER_SEARCH_LIMIT = 20;
-
-const matchesMemberQuery = (member: Member, query: string) => {
-    const term = query.trim().toLowerCase();
-    if (!term) return true;
-    return (member.name || '').toLowerCase().includes(term)
-        || (member.mobile || '').toLowerCase().includes(term);
-};
-
-const mergeMembers = (local: Member[], remote: Member[], limit: number) => {
-    const seen = new Set<string>();
-    const merged: Member[] = [];
-    for (const member of [...local, ...remote]) {
-        if (!member?._id || seen.has(member._id)) continue;
-        seen.add(member._id);
-        merged.push(member);
-        if (merged.length >= limit) break;
-    }
-    return merged;
-};
-
-// Debounced server-side customer search used by the entry, filter and payment pickers.
-function useMemberSearch(query: string) {
-    const [results, setResults] = useState<Member[]>([]);
-    const [searching, setSearching] = useState(false);
-    const requestRef = useRef(0);
-
-    useEffect(() => {
-        const term = query.trim();
-        const requestId = ++requestRef.current;
-        if (!term) {
-            setResults([]);
-            setSearching(false);
-            return;
-        }
-        setSearching(true);
-        membersApi.getAll({ search: term, includeInactive: true, limit: MEMBER_SEARCH_LIMIT, page: 1 })
-            .then(res => {
-                if (requestRef.current !== requestId) return;
-                setResults(res.success ? res.response?.data || [] : []);
-            })
-            .catch(() => {
-                if (requestRef.current === requestId) setResults([]);
-            })
-            .finally(() => {
-                if (requestRef.current === requestId) setSearching(false);
-            });
-    }, [query]);
-
-    return { results, searching };
-}
 
 // Helper to group entries by date and member for combined M/E display insets.bottom milk amount
 interface GroupedEntry {
@@ -838,13 +783,20 @@ export default function SellingScreen() {
         setMemberSummary(null);
     };
 
-    // Filtered members for payment search (local first page + server results)
+    // Filtered members for payment search: local rows answer instantly, the
+    // server lookup covers everyone else. Server rows are only used once the
+    // debounced term matches what is typed, so nothing stale can slip in.
     const filteredPaymentMembers = useMemo(() => {
         const query = paymentMemberSearch.trim();
         if (!query) return members.slice(0, 10);
+        const debouncedQuery = debouncedPaymentMemberSearch.trim();
+        const remote = debouncedQuery === query ? paymentMemberSearchHits.results : [];
         const local = members.filter(m => matchesMemberQuery(m, query));
-        return mergeMembers(local, paymentMemberSearchHits.results, 10);
-    }, [members, paymentMemberSearch, paymentMemberSearchHits.results]);
+        return mergeMembers(local, remote, 10);
+    }, [members, paymentMemberSearch, debouncedPaymentMemberSearch, paymentMemberSearchHits.results]);
+
+    const paymentMemberSearchPending = !!paymentMemberSearch.trim()
+        && (paymentMemberSearch.trim() !== debouncedPaymentMemberSearch.trim() || paymentMemberSearchHits.searching);
 
     // Save member
     const handleSaveMember = async () => {
@@ -2235,7 +2187,7 @@ export default function SellingScreen() {
                     <View style={styles.suggestionDropdown}>
                         <ScrollView style={{ maxHeight: 180 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">
                             {filteredPaymentMembers.length === 0 ? (
-                                paymentMemberSearchHits.searching ? (
+                                paymentMemberSearchPending ? (
                                     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 12 }}>
                                         <ActivityIndicator size="small" color={colors.primary} />
                                         <Text style={styles.emptyText}>Searching…</Text>
