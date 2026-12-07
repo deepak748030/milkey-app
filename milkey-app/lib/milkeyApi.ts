@@ -1463,16 +1463,25 @@ export interface BulkEntryResult {
 }
 
 export const sellingEntriesApi = {
-    getAll: async (params?: { memberId?: string; startDate?: string; endDate?: string; limit?: number; page?: number }) => {
+    getAll: async (params?: { memberId?: string; startDate?: string; endDate?: string; limit?: number; page?: number; isPaid?: boolean; summary?: boolean }) => {
         const queryParams = new URLSearchParams();
         if (params?.memberId) queryParams.append('memberId', params.memberId);
         if (params?.startDate) queryParams.append('startDate', params.startDate);
         if (params?.endDate) queryParams.append('endDate', params.endDate);
         if (params?.limit) queryParams.append('limit', params.limit.toString());
         if (params?.page) queryParams.append('page', params.page.toString());
+        if (params?.isPaid !== undefined) queryParams.append('isPaid', params.isPaid ? 'true' : 'false');
+        if (params?.summary) queryParams.append('summary', 'true');
         const query = queryParams.toString();
 
-        return apiRequest<{ data: SellingEntry[]; count: number; total: number; page: number; pages: number }>(
+        return apiRequest<{
+            data: SellingEntry[];
+            count: number;
+            total: number;
+            page: number;
+            pages: number;
+            summary?: { count: number; liters: number; amount: number } | null;
+        }>(
             `/selling-entries${query ? `?${query}` : ''}`
         );
     },
@@ -1534,7 +1543,12 @@ export const sellingEntriesApi = {
 // Member Payment Summary interface
 export interface MemberPaymentSummary {
     member: { id: string; name: string; mobile: string; currentBalance: number };
-    selling: { totalLiters: number; totalAmount: number; unpaidAmount?: number };
+    selling: {
+        totalLiters: number;
+        totalAmount: number;
+        unpaidAmount?: number;
+        entries?: { _id: string; date: string; amount: number }[];
+    };
     advancePending?: number;
     advanceEffect?: 'add';
     netPayable: number;

@@ -627,33 +627,29 @@ export default function SellingScreen() {
         setMilkAmount('0');
         setCalcEndDate('');
 
-        // Find last payment for this member to get the last end date
-        const memberLastPayment = recentPayments.find(p => p.member?._id === member._id && p.periodEnd);
-        let startDateFromLastPayment = '';
-
-        if (memberLastPayment?.periodEnd) {
-            // Start from day after last payment's end date
-            const lastEndDate = new Date(memberLastPayment.periodEnd);
-            lastEndDate.setDate(lastEndDate.getDate() + 1);
-            startDateFromLastPayment = lastEndDate.toISOString().split('T')[0];
-        }
-
-        // Set the start date from last payment (for internal use)
-        setCalcStartDate(startDateFromLastPayment);
+        setCalcStartDate('');
 
         try {
             // The history has its own request generation and must not be
             // cancelled when the calculation end date is changed.
             void loadMemberPaymentHistory(member._id);
-            const summaryRes = await memberPaymentsApi.getMemberSummary(
-                member._id,
-                startDateFromLastPayment
-                    ? { startDate: startDateFromLastPayment, endDate: undefined }
-                    : undefined
-            );
+            // Load every unpaid entry and then start the period at the oldest
+            // one. Starting from the last settlement used to hide back-dated
+            // entries that were added after that settlement, so their amount
+            // never reached a payment.
+            const summaryRes = await memberPaymentsApi.getMemberSummary(member._id, undefined);
 
             if (requestId !== paymentSummaryRequest.current) return;
             if (summaryRes.success && summaryRes.response && typeof summaryRes.response.advancePending === 'number' && summaryRes.response.advanceEffect === 'add') {
+                const earliestUnpaidDate = (summaryRes.response.selling?.entries || []).reduce(
+                    (earliest: string, entry) => {
+                        const date = String(entry?.date || '').slice(0, 10);
+                        if (!date) return earliest;
+                        return !earliest || date < earliest ? date : earliest;
+                    },
+                    ''
+                );
+                setCalcStartDate(earliestUnpaidDate);
                 setMemberSummary(summaryRes.response);
                 // Auto-fill milk amount with unpaid amount
                 const unpaidAmount = summaryRes.response.selling?.unpaidAmount || 0;
