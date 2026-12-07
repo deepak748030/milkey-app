@@ -44,7 +44,23 @@ router.get('/', auth, async (req, res) => {
         ]);
         const entriesWithCount = entries.map(e => ({ ...e, entryCount: e.entryCount || 1 }));
 
-        res.json({ success: true, response: { data: entriesWithCount, count: entriesWithCount.length, total, page: pg, pages: Math.ceil(total / lim), ...pagingResult({ items: entriesWithCount, total, page: pg, limit: lim }) } });
+        // Optional totals for the whole filtered set (not just this page), so a
+        // paginated screen can show the real count/litres/amount. Plain find()
+        // keeps the memberId/date casting that aggregation would skip.
+        let summary = null;
+        if (req.query.summary === 'true') {
+            const all = await SellingEntry.find(query).select('morningQuantity eveningQuantity amount').lean();
+            summary = all.reduce((acc, row) => {
+                acc.count += 1;
+                acc.liters += Number(row.morningQuantity || 0) + Number(row.eveningQuantity || 0);
+                acc.amount += Number(row.amount || 0);
+                return acc;
+            }, { count: 0, liters: 0, amount: 0 });
+            summary.liters = Math.round(summary.liters * 100) / 100;
+            summary.amount = Math.round(summary.amount * 100) / 100;
+        }
+
+        res.json({ success: true, response: { data: entriesWithCount, count: entriesWithCount.length, total, page: pg, pages: Math.ceil(total / lim), summary, ...pagingResult({ items: entriesWithCount, total, page: pg, limit: lim }) } });
     } catch (error) {
         console.error('Get selling entries error:', error);
         res.status(500).json({

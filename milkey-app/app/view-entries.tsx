@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, ActivityIndicator, RefreshControl, Modal, KeyboardAvoidingView, Platform, ToastAndroid } from 'react-native';
 import { Pressable } from '@/components/ui/HapticPressable';
 import { TextInput } from '@/components/ui/HapticTextInput';
@@ -63,6 +63,16 @@ export default function ViewEntriesScreen() {
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    // Server-side totals + paging: the screen used to fetch 10 rows and report
+    // those 10 as the total, which hid older entries and under-counted money.
+    const [page, setPage] = useState(1);
+    const [pages, setPages] = useState(1);
+    const [loadingMore, setLoadingMore] = useState(false);
+    const [summary, setSummary] = useState<{ count: number; liters: number; amount: number } | null>(null);
+    // Set when the period from the payment screen has no entries: the list then
+    // falls back to every pending entry so the customer's milk never disappears.
+    const [periodFallback, setPeriodFallback] = useState(false);
+    const fallbackRef = useRef(false);
 
     // Edit modal state
     const [editVisible, setEditVisible] = useState(false);
@@ -103,45 +113,89 @@ export default function ViewEntriesScreen() {
         if (Platform.OS === 'android') ToastAndroid.show(msg, ToastAndroid.SHORT);
     };
 
-    const fetchEntries = useCallback(async () => {
+    const ENTRY_PAGE_SIZE = 100;
+
+    const fetchEntries = useCallback(async (targetPage: number = 1, append: boolean = false) => {
         if (!memberId) {
             setError('Missing member — please open this page from the Payment tab.');
             setLoading(false);
+            setLoadingMore(false);
             return;
         }
         setError(null);
+        const buildParams = (withPeriod: boolean): Parameters<typeof sellingEntriesApi.getAll>[0] => {
+            const p: Parameters<typeof sellingEntriesApi.getAll>[0] = {
+                memberId,
+                page: targetPage,
+                limit: ENTRY_PAGE_SIZE,
+                isPaid: false,
+                summary: true,
+            };
+            if (withPeriod && startDate) p.startDate = startDate;
+            if (withPeriod && endDate) p.endDate = endDate;
+            return p;
+        };
+        const hasPeriod = !!startDate || !!endDate;
         try {
-            const p: any = { memberId, limit: 10 };
-            if (startDate) p.startDate = startDate;
-            if (endDate) p.endDate = endDate;
-            const res = await sellingEntriesApi.getAll(p);
+            let res = await sellingEntriesApi.getAll(buildParams(!append || !fallbackRef.current));
+            let usedFallback = false;
+            const firstRows = res.success && res.response ? (res.response.data || []) : [];
+            const firstTotal = res.success && res.response ? Number(res.response.total || 0) : 0;
+            // An empty period must not hide a customer's pending entries.
+            if (hasPeriod && !append && res.success && res.response && firstRows.length === 0 && firstTotal === 0) {
+                const retry = await sellingEntriesApi.getAll(buildParams(false));
+                if (retry.success && retry.response && (retry.response.data || []).length > 0) {
+                    res = retry;
+                    usedFallback = true;
+                }
+            }
             if (res.success && res.response) {
-                setEntries(res.response.data || []);
+                const rows = res.response.data || [];
+                setEntries((prev) => (append ? [...prev, ...rows] : rows));
+                setPage(res.response.page || targetPage);
+                setPages(res.response.pages || 1);
+                setSummary(res.response.summary || null);
+                if (!append) {
+                    fallbackRef.current = usedFallback;
+                    setPeriodFallback(usedFallback);
+                }
             } else {
-                setEntries([]);
+                if (!append) setEntries([]);
                 setError(res.message || 'Failed to load entries');
             }
         } catch (e: any) {
             setError(e?.message || 'Failed to load entries');
-            setEntries([]);
+            if (!append) setEntries([]);
         } finally {
             setLoading(false);
             setRefreshing(false);
+            setLoadingMore(false);
         }
     }, [memberId, startDate, endDate]);
 
     useEffect(() => {
         setLoading(true);
-        fetchEntries();
+        setPage(1);
+        fetchEntries(1, false);
     }, [fetchEntries]);
 
     const onRefresh = () => {
         setRefreshing(true);
-        fetchEntries();
+        fetchEntries(1, false);
     };
 
-    // Totals shown in the summary card
+    const loadMore = () => {
+        if (loadingMore || page >= pages) return;
+        setLoadingMore(true);
+        fetchEntries(page + 1, true);
+    };
+
+    // Totals come from the server for the whole filtered set; the local sum is
+    // only a fallback when an older server does not send `summary`.
     const totals = useMemo(() => {
+        if (summary && Number.isFinite(summary.count)) {
+            return { count: summary.count, liters: Number(summary.liters || 0), amount: Number(summary.amount || 0) };
+        }
         let liters = 0;
         let amount = 0;
         const visible = entries.filter((e) => !e.isPaid);
@@ -151,10 +205,24 @@ export default function ViewEntriesScreen() {
             amount += amt;
         });
         return { liters, amount, count: visible.length };
-    }, [entries]);
+    }, [summary, entries]);
 
     // Only unpaid entries are shown / exported
     const visibleEntries = useMemo(() => entries.filter((e) => !e.isPaid), [entries]);
+
+    // Export must cover every entry in the period, not just the loaded pages.
+    const loadEntriesForExport = useCallback(async (): Promise<SellingEntry[]> => {
+        const p: Parameters<typeof sellingEntriesApi.getAll>[0] = { memberId, limit: 1000, isPaid: false };
+        if (startDate) p.startDate = startDate;
+        if (endDate) p.endDate = endDate;
+        try {
+            const res = await sellingEntriesApi.getAll(p);
+            if (res.success && res.response) return (res.response.data || []).filter((e) => !e.isPaid);
+        } catch {
+            // fall back to what is on screen
+        }
+        return visibleEntries;
+    }, [memberId, startDate, endDate, visibleEntries]);
 
     // ─── Edit ───
     const openEdit = (entry: SellingEntry) => {
@@ -289,8 +357,8 @@ export default function ViewEntriesScreen() {
     };
 
     // ─── PDF (Download / Share) ───
-    const buildPdfHtml = () => {
-        const rows = visibleEntries.map((e) => {
+    const buildPdfHtml = (sourceRows: SellingEntry[], sourceTotals: { count: number; liters: number; amount: number }) => {
+        const rows = sourceRows.map((e) => {
             const qty = Number(e.morningQuantity || 0) + Number(e.eveningQuantity || 0);
             const amt = Number(e.amount || 0);
             return `
@@ -322,9 +390,9 @@ export default function ViewEntriesScreen() {
             <h1>${memberName}</h1>
             <div class="sub">Period: ${prettyPeriod(startDate, endDate)} &nbsp;•&nbsp; Generated: ${formatDate(new Date().toISOString())}</div>
             <div class="cards">
-                <div class="card"><div class="l">Entries</div><div class="v">${totals.count}</div></div>
-                <div class="card"><div class="l">Total Qty (L)</div><div class="v">${totals.liters.toFixed(2)}</div></div>
-                <div class="card"><div class="l">Total Amount</div><div class="v">₹${totals.amount.toFixed(2)}</div></div>
+                <div class="card"><div class="l">Entries</div><div class="v">${sourceTotals.count}</div></div>
+                <div class="card"><div class="l">Total Qty (L)</div><div class="v">${sourceTotals.liters.toFixed(2)}</div></div>
+                <div class="card"><div class="l">Total Amount</div><div class="v">₹${sourceTotals.amount.toFixed(2)}</div></div>
             </div>
             <table>
                 <thead><tr>
@@ -335,22 +403,30 @@ export default function ViewEntriesScreen() {
                 <tbody>${rows || '<tr><td colspan="6" style="text-align:center;padding:20px;color:#6b7280">No entries</td></tr>'}</tbody>
                 <tfoot><tr>
                     <td colspan="3">Totals</td>
-                    <td style="text-align:center">${totals.liters.toFixed(2)}</td>
+                    <td style="text-align:center">${sourceTotals.liters.toFixed(2)}</td>
                     <td></td>
-                    <td style="text-align:right">₹${totals.amount.toFixed(2)}</td>
+                    <td style="text-align:right">₹${sourceTotals.amount.toFixed(2)}</td>
                 </tr></tfoot>
             </table>
         </body></html>`;
     };
 
+    const totalsForRows = (rows: SellingEntry[]) => rows.reduce((acc, e) => {
+        acc.count += 1;
+        acc.liters += Number(e.morningQuantity || 0) + Number(e.eveningQuantity || 0);
+        acc.amount += Number(e.amount || 0);
+        return acc;
+    }, { count: 0, liters: 0, amount: 0 });
+
     const safeFileName = () =>
         `${memberName.replace(/[^a-zA-Z0-9]+/g, '_')}_entries_${new Date().toISOString().slice(0, 10)}.pdf`;
 
     const handleDownloadPdf = async () => {
-        if (visibleEntries.length === 0) { showAlert('No data', 'Nothing to export'); return; }
         setPdfBusy('download');
         try {
-            const { uri } = await Print.printToFileAsync({ html: buildPdfHtml() });
+            const exportRows = await loadEntriesForExport();
+            if (exportRows.length === 0) { showAlert('No data', 'Nothing to export'); return; }
+            const { uri } = await Print.printToFileAsync({ html: buildPdfHtml(exportRows, totalsForRows(exportRows)) });
             const target = (FileSystem.documentDirectory || '') + safeFileName();
             try { await FileSystem.copyAsync({ from: uri, to: target }); } catch { /* fall back to uri */ }
             if (await Sharing.isAvailableAsync()) {
@@ -370,10 +446,11 @@ export default function ViewEntriesScreen() {
     };
 
     const handleSharePdf = async () => {
-        if (visibleEntries.length === 0) { showAlert('No data', 'Nothing to share'); return; }
         setPdfBusy('share');
         try {
-            const { uri } = await Print.printToFileAsync({ html: buildPdfHtml() });
+            const exportRows = await loadEntriesForExport();
+            if (exportRows.length === 0) { showAlert('No data', 'Nothing to share'); return; }
+            const { uri } = await Print.printToFileAsync({ html: buildPdfHtml(exportRows, totalsForRows(exportRows)) });
             if (await Sharing.isAvailableAsync()) {
                 await Sharing.shareAsync(uri, {
                     mimeType: 'application/pdf',
@@ -487,7 +564,7 @@ export default function ViewEntriesScreen() {
                 <View style={styles.centerBox}>
                     <Text style={{ color: colors.destructive, textAlign: 'center', paddingHorizontal: 24 }}>{error}</Text>
                     <Pressable
-                        onPress={fetchEntries}
+                        onPress={() => fetchEntries(1, false)}
                         style={[styles.retryBtn, { backgroundColor: colors.primary }]}
                     >
                         <Text style={{ color: colors.white, fontWeight: '700' }}>Retry</Text>
@@ -495,13 +572,20 @@ export default function ViewEntriesScreen() {
                 </View>
             ) : visibleEntries.length === 0 ? (
                 <View style={styles.centerBox}>
-                    <Text style={{ color: colors.mutedForeground }}>No entries found for this period</Text>
+                    <Text style={{ color: colors.mutedForeground }}>No pending entries for this customer</Text>
                 </View>
             ) : (
                 <ScrollView
                     contentContainerStyle={{ padding: 12, paddingBottom: 32 }}
                     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
                 >
+                    {periodFallback && (
+                        <View style={{ paddingBottom: 8 }}>
+                            <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
+                                No entries inside the selected period — showing all pending entries for this customer.
+                            </Text>
+                        </View>
+                    )}
                     <View style={[styles.tableHeader, { backgroundColor: colors.muted }]}>
                         <Text style={[styles.th, { flex: 1.1, color: colors.mutedForeground }]}>Date</Text>
                         <Text style={[styles.th, { flex: 1, textAlign: 'center', color: colors.mutedForeground }]}>M / E</Text>
@@ -562,6 +646,22 @@ export default function ViewEntriesScreen() {
                             </View>
                         );
                     })}
+
+                    {page < pages && (
+                        <Pressable
+                            onPress={loadMore}
+                            disabled={loadingMore}
+                            style={[styles.retryBtn, { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.primary, marginTop: 12, alignSelf: 'center' }]}
+                        >
+                            {loadingMore ? (
+                                <ActivityIndicator size="small" color={colors.primary} />
+                            ) : (
+                                <Text style={{ color: colors.primary, fontWeight: '700' }}>
+                                    Load more ({entries.length} of {totals.count})
+                                </Text>
+                            )}
+                        </Pressable>
+                    )}
                 </ScrollView>
             )}
 
