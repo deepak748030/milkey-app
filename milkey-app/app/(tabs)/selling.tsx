@@ -1433,7 +1433,8 @@ export default function SellingScreen() {
         setPaymentEntriesPdfLoading(true);
         try {
             // Fetch entries for this member within the calc period
-            const params: Record<string, any> = { memberId: selectedPaymentMember._id, limit: 10 };
+            // Print the whole period, not just the first page of entries.
+            const params: Record<string, any> = { memberId: selectedPaymentMember._id, limit: 1000 };
             if (calcStartDate) params.startDate = calcStartDate;
             if (calcEndDate) params.endDate = calcEndDate;
             const res = await sellingEntriesApi.getAll(params);
@@ -1526,7 +1527,8 @@ export default function SellingScreen() {
         }
 
         try {
-            const params: Record<string, any> = { memberId: selectedPaymentMember._id, limit: 10 };
+            // Print the whole period, not just the first page of entries.
+            const params: Record<string, any> = { memberId: selectedPaymentMember._id, limit: 1000 };
             if (calcStartDate) params.startDate = calcStartDate;
             if (calcEndDate) params.endDate = calcEndDate;
             const res = await sellingEntriesApi.getAll(params);

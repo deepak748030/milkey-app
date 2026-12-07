@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, ActivityIndicator, RefreshControl, Modal, KeyboardAvoidingView, Platform, ToastAndroid } from 'react-native';
 import { Pressable } from '@/components/ui/HapticPressable';
 import { TextInput } from '@/components/ui/HapticTextInput';
@@ -69,6 +69,10 @@ export default function ViewEntriesScreen() {
     const [pages, setPages] = useState(1);
     const [loadingMore, setLoadingMore] = useState(false);
     const [summary, setSummary] = useState<{ count: number; liters: number; amount: number } | null>(null);
+    // Set when the period from the payment screen has no entries: the list then
+    // falls back to every pending entry so the customer's milk never disappears.
+    const [periodFallback, setPeriodFallback] = useState(false);
+    const fallbackRef = useRef(false);
 
     // Edit modal state
     const [editVisible, setEditVisible] = useState(false);
@@ -119,7 +123,7 @@ export default function ViewEntriesScreen() {
             return;
         }
         setError(null);
-        try {
+        const buildParams = (withPeriod: boolean): Parameters<typeof sellingEntriesApi.getAll>[0] => {
             const p: Parameters<typeof sellingEntriesApi.getAll>[0] = {
                 memberId,
                 page: targetPage,
@@ -127,15 +131,34 @@ export default function ViewEntriesScreen() {
                 isPaid: false,
                 summary: true,
             };
-            if (startDate) p.startDate = startDate;
-            if (endDate) p.endDate = endDate;
-            const res = await sellingEntriesApi.getAll(p);
+            if (withPeriod && startDate) p.startDate = startDate;
+            if (withPeriod && endDate) p.endDate = endDate;
+            return p;
+        };
+        const hasPeriod = !!startDate || !!endDate;
+        try {
+            let res = await sellingEntriesApi.getAll(buildParams(!append || !fallbackRef.current));
+            let usedFallback = false;
+            const firstRows = res.success && res.response ? (res.response.data || []) : [];
+            const firstTotal = res.success && res.response ? Number(res.response.total || 0) : 0;
+            // An empty period must not hide a customer's pending entries.
+            if (hasPeriod && !append && res.success && res.response && firstRows.length === 0 && firstTotal === 0) {
+                const retry = await sellingEntriesApi.getAll(buildParams(false));
+                if (retry.success && retry.response && (retry.response.data || []).length > 0) {
+                    res = retry;
+                    usedFallback = true;
+                }
+            }
             if (res.success && res.response) {
                 const rows = res.response.data || [];
                 setEntries((prev) => (append ? [...prev, ...rows] : rows));
                 setPage(res.response.page || targetPage);
                 setPages(res.response.pages || 1);
                 setSummary(res.response.summary || null);
+                if (!append) {
+                    fallbackRef.current = usedFallback;
+                    setPeriodFallback(usedFallback);
+                }
             } else {
                 if (!append) setEntries([]);
                 setError(res.message || 'Failed to load entries');
@@ -549,13 +572,20 @@ export default function ViewEntriesScreen() {
                 </View>
             ) : visibleEntries.length === 0 ? (
                 <View style={styles.centerBox}>
-                    <Text style={{ color: colors.mutedForeground }}>No entries found for this period</Text>
+                    <Text style={{ color: colors.mutedForeground }}>No pending entries for this customer</Text>
                 </View>
             ) : (
                 <ScrollView
                     contentContainerStyle={{ padding: 12, paddingBottom: 32 }}
                     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
                 >
+                    {periodFallback && (
+                        <View style={{ paddingBottom: 8 }}>
+                            <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
+                                No entries inside the selected period — showing all pending entries for this customer.
+                            </Text>
+                        </View>
+                    )}
                     <View style={[styles.tableHeader, { backgroundColor: colors.muted }]}>
                         <Text style={[styles.th, { flex: 1.1, color: colors.mutedForeground }]}>Date</Text>
                         <Text style={[styles.th, { flex: 1, textAlign: 'center', color: colors.mutedForeground }]}>M / E</Text>
