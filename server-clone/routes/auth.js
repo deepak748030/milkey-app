@@ -773,35 +773,34 @@ router.post('/reset-password', async (req, res) => {
     }
 });
 
-// Store for phone OTPs
-const phoneOtpStore = new Map();
-
 const { sendNinzaOtp, generate6DigitOtp, normalizeIndianMobile } = require('../lib/ninzaSms');
+const phoneOtp = require('../lib/phoneOtp');
 
-// Allow a master/test OTP only when explicitly enabled (e.g., for review builds)
+// Test OTP is only a development fallback. As soon as NinzaSMS credentials are
+// present a real random OTP is generated and delivered by SMS.
 const ALLOW_TEST_OTP = process.env.ALLOW_TEST_OTP === 'true';
 const TEST_OTP = process.env.TEST_OTP || '123456';
+const IS_PRODUCTION = process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production';
+const smsConfigured = () => !!(process.env.NINZASMS_API_KEY && process.env.NINZASMS_SENDER_ID);
+const testFallbackAllowed = () => process.env.OTP_ALLOW_TEST_FALLBACK !== 'false';
 
-// Simple per-number throttle: 1 OTP per 30s, max 5 per hour
-const phoneOtpRate = new Map();
-function checkOtpRateLimit(phone) {
-    const now = Date.now();
-    const entry = phoneOtpRate.get(phone) || { last: 0, count: 0, windowStart: now };
-    if (now - entry.windowStart > 60 * 60 * 1000) {
-        entry.count = 0;
-        entry.windowStart = now;
+const OTP_ERROR_MESSAGES = {
+    NOT_FOUND: 'OTP expired or not found. Please request a new one.',
+    ALREADY_USED: 'This OTP was already used. Please request a new one.',
+    EXPIRED: 'OTP has expired. Please request a new one.',
+    TOO_MANY_ATTEMPTS: 'Too many invalid attempts. Please request a new OTP.',
+};
+
+const otpErrorMessage = (result) => {
+    if (result.code === 'INVALID') {
+        const left = Number(result.attemptsLeft || 0);
+        if (left <= 0) return 'Invalid OTP. Please request a new one.';
+        return `Invalid OTP. ${left} attempt${left === 1 ? '' : 's'} left.`;
     }
-    if (now - entry.last < 30 * 1000) {
-        return { ok: false, message: 'Please wait before requesting another OTP' };
-    }
-    if (entry.count >= 5) {
-        return { ok: false, message: 'Too many OTP requests. Try again later.' };
-    }
-    entry.last = now;
-    entry.count += 1;
-    phoneOtpRate.set(phone, entry);
-    return { ok: true };
-}
+    return OTP_ERROR_MESSAGES[result.code] || 'OTP verification failed. Please request a new one.';
+};
+
+const otpFailureStatus = (result) => (result.code === 'TOO_MANY_ATTEMPTS' ? 429 : 400);
 
 router.post('/verify-phone-otp', async (req, res) => {
     try {
@@ -816,33 +815,21 @@ router.post('/verify-phone-otp', async (req, res) => {
         }
         const key = norm.tenDigit;
 
-        if (ALLOW_TEST_OTP && otp === TEST_OTP) {
-            phoneOtpStore.delete(key);
+        if (ALLOW_TEST_OTP && String(otp).trim() === TEST_OTP) {
             return res.json({ success: true, message: 'OTP verified', response: { verified: true } });
         }
 
-        const storedData = phoneOtpStore.get(key);
-        if (!storedData) {
-            return res.status(400).json({ success: false, message: 'OTP expired or not found' });
+        const result = await phoneOtp.verifyCode(key, otp);
+        if (!result.ok) {
+            return res.status(otpFailureStatus(result)).json({
+                success: false,
+                message: otpErrorMessage(result),
+                code: result.code,
+                ...(result.attemptsLeft !== undefined ? { attemptsLeft: result.attemptsLeft } : {}),
+            });
         }
 
-        if (Date.now() > storedData.expiresAt) {
-            phoneOtpStore.delete(key);
-            return res.status(400).json({ success: false, message: 'OTP has expired' });
-        }
-
-        storedData.attempts = (storedData.attempts || 0) + 1;
-        if (storedData.attempts > 5) {
-            phoneOtpStore.delete(key);
-            return res.status(429).json({ success: false, message: 'Too many invalid attempts. Please request a new OTP.' });
-        }
-
-        if (storedData.otp !== String(otp)) {
-            return res.status(400).json({ success: false, message: 'Invalid OTP' });
-        }
-
-        phoneOtpStore.delete(key);
-        res.json({ success: true, message: 'OTP verified', response: { verified: true } });
+        return res.json({ success: true, message: 'OTP verified', response: { verified: true } });
     } catch (error) {
         console.error('Verify phone OTP error:', error);
         res.status(500).json({ success: false, message: 'Failed to verify OTP' });
@@ -863,15 +850,23 @@ router.post('/phone-login', async (req, res) => {
         }
         const key = norm.tenDigit;
 
-        // Verify OTP
-        const storedData = phoneOtpStore.get(key);
-        const isTestOtp = ALLOW_TEST_OTP && otp === TEST_OTP;
+        // Verify OTP. The code is stored in the database, so verification works even
+        // when this request hits a different instance than the one that sent the SMS.
+        // A successful code is NOT deleted here: it stays usable for a short grace
+        // window, so a retried request (or the register step below) cannot hit
+        // "OTP expired" right after a correct code.
+        const isTestOtp = ALLOW_TEST_OTP && String(otp).trim() === TEST_OTP;
         if (!isTestOtp) {
-            if (!storedData || Date.now() > storedData.expiresAt || storedData.otp !== String(otp)) {
-                return res.status(400).json({ success: false, message: 'Invalid or expired OTP' });
+            const result = await phoneOtp.verifyCode(key, otp);
+            if (!result.ok) {
+                return res.status(otpFailureStatus(result)).json({
+                    success: false,
+                    message: otpErrorMessage(result),
+                    code: result.code,
+                    ...(result.attemptsLeft !== undefined ? { attemptsLeft: result.attemptsLeft } : {}),
+                });
             }
         }
-        phoneOtpStore.delete(key);
 
         // Find user by phone (try both 10-digit and stored format)
         const user = await User.findOne({ phone: { $in: [key, norm.withCountry, '+' + norm.withCountry] } });
@@ -919,28 +914,92 @@ router.post('/phone-login', async (req, res) => {
 });
 
 // POST /api/auth/send-phone-otp
-// Server-side OTP. Currently uses a fixed dev OTP `123456` (works without an SMS provider).
-// TODO: plug in a real SMS provider (Twilio / MSG91 / Fast2SMS) by replacing the OTP block below.
+// Generates a random 6-digit OTP and delivers it over NinzaSMS (SMS/WhatsApp) when
+// NINZASMS_API_KEY + NINZASMS_SENDER_ID are configured. Without those keys the old
+// test OTP keeps working so existing builds are not locked out; set
+// OTP_ALLOW_TEST_FALLBACK=false in production to refuse instead of falling back.
 router.post('/send-phone-otp', async (req, res) => {
     try {
         const { phone } = req.body || {};
-        console.log('[send-phone-otp] request body:', req.body);
-
-        if (!phone || !/^\d{10}$/.test(String(phone))) {
+        const norm = normalizeIndianMobile(phone);
+        if (!norm.ok) {
             return res.status(400).json({ success: false, message: 'Valid 10-digit phone number is required' });
         }
+        const key = norm.tenDigit;
 
-        // Dev OTP — replace with a real SMS provider call to send a random 6-digit code.
-        const otp = '123456';
-        phoneOtpStore.set(phone, { otp, expiresAt: Date.now() + 10 * 60 * 1000 });
+        const allowed = await phoneOtp.checkSendAllowed(key);
+        if (!allowed.ok) {
+            if (allowed.code === 'COOLDOWN') {
+                return res.status(429).json({
+                    success: false,
+                    message: `Please wait ${allowed.retryAfterSeconds}s before requesting another OTP.`,
+                    code: 'OTP_COOLDOWN',
+                    retryAfterSeconds: allowed.retryAfterSeconds,
+                });
+            }
+            return res.status(429).json({
+                success: false,
+                message: 'Too many OTP requests. Please try again later.',
+                code: 'OTP_RATE_LIMIT',
+            });
+        }
 
-        console.log(`[send-phone-otp] OTP for ${phone}: ${otp} (dev mode — wire up SMS provider for production)`);
+        let code;
+        let delivery = 'sms';
+        let devOtp;
+
+        if (ALLOW_TEST_OTP) {
+            code = TEST_OTP;
+            delivery = 'test';
+            devOtp = TEST_OTP;
+        } else if (smsConfigured()) {
+            code = generate6DigitOtp();
+            const sent = await sendNinzaOtp(key, code);
+            if (!sent.ok) {
+                const reason = sent.error || sent.msg || 'SMS provider rejected the request';
+                // Emergency valve: allow the test OTP when the provider is down / out of
+                // credits. Off by default so a real outage is visible instead of silent.
+                const emergencyFallback = process.env.OTP_FALLBACK_ON_SMS_ERROR === 'true';
+                if (testFallbackAllowed() && (!IS_PRODUCTION || emergencyFallback)) {
+                    console.warn('[send-phone-otp] SMS failed, using development OTP:', reason);
+                    code = TEST_OTP;
+                    delivery = 'test';
+                    devOtp = TEST_OTP;
+                } else {
+                    console.error('[send-phone-otp] SMS delivery failed:', reason);
+                    return res.status(502).json({
+                        success: false,
+                        message: 'Could not send OTP right now. Please try again.',
+                        code: 'OTP_DELIVERY_FAILED',
+                    });
+                }
+            }
+        } else if (testFallbackAllowed()) {
+            // No SMS provider configured. Keep the previous behaviour (test OTP, returned
+            // in the response) instead of locking every user out, and make it loud.
+            console.error('[send-phone-otp] OTP SMS is NOT configured (NINZASMS_API_KEY / NINZASMS_SENDER_ID) — using the test OTP.');
+            code = TEST_OTP;
+            delivery = 'test';
+            devOtp = TEST_OTP;
+        } else {
+            return res.status(503).json({
+                success: false,
+                message: 'OTP service is not configured. Please contact support.',
+                code: 'OTP_NOT_CONFIGURED',
+            });
+        }
+
+        const { expiresInSeconds } = await phoneOtp.saveCode(key, code, delivery);
 
         return res.json({
             success: true,
-            message: 'OTP sent successfully',
-            // Surfaced only because we don't have a real SMS provider yet — remove in production.
-            response: { devOtp: otp },
+            message: delivery === 'test' ? 'OTP generated' : 'OTP sent successfully',
+            response: {
+                delivery,
+                expiresInSeconds,
+                // Only present for the local/test fallback — never for a real SMS.
+                ...(devOtp ? { devOtp } : {}),
+            },
         });
     } catch (error) {
         console.error('[send-phone-otp] error:', error);

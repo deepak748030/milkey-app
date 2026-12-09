@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const { createPhoneOtpService } = require('./helpers/memoryPhoneOtp');
 
 const A='aaaaaaaaaaaaaaaaaaaaaaaa', B='bbbbbbbbbbbbbbbbbbbbbbbb', C='cccccccccccccccccccccccc';
 const phone='7454055039';
@@ -25,8 +26,10 @@ function fixture() {
     const tokens=require('../lib/portalToken');
     const handlers={};
     const router={use(){},post(path,...args){handlers[path]=args.at(-1);},get(path,...args){handlers[path]=args.at(-1);}};
-    const deps={express:{Router:()=>router},'../lib/cache':{get:async()=>null,set:async()=>{},del:async()=>{}},
+    const { service: otpService } = createPhoneOtpService();
+    const deps={express:{Router:()=>router},
         '../lib/ninzaSms':{sendNinzaOtp:async()=>({ok:true}),generate6DigitOtp:()=> '123456'},
+        '../lib/phoneOtp':otpService,
         '../lib/portalIdentity':identityDeps,'../lib/portalToken':tokens,'../middleware/portal-auth':()=>{}};
     vm.runInNewContext(fs.readFileSync(require.resolve('../routes/portal-auth'),'utf8'),{require:n=>deps[n],module:{exports:{}},process:{env:{ALLOW_TEST_OTP:'true'}},console,Date,Map,String,Object,RegExp});
     const middlewareMod={exports:{}};
@@ -149,4 +152,43 @@ test('selected dairy alone reaches selling dashboard, totals, entries, payments 
         assert.equal(d.summary.totalMilkAmount,amount);
         assert.equal(d.profile.moduleProfiles.selling.name,name);
     }
+});
+
+test('portal OTP verify tolerates retries and wrong guesses without wiping the code', async () => {
+    const c = fixture();
+    assert.equal((await request(c.handlers['/send-otp'], { phone })).statusCode, 200);
+
+    const wrong = await request(c.handlers['/verify-otp'], { phone, otp: '000000' });
+    assert.equal(wrong.statusCode, 400);
+    assert.equal(wrong.body.success, false);
+    const wrongAgain = await request(c.handlers['/verify-otp'], { phone, otp: '000000' });
+    assert.equal(wrongAgain.statusCode, 400);
+
+    const good = await request(c.handlers['/verify-otp'], { phone, otp: '123456' });
+    assert.equal(good.statusCode, 200);
+    assert.equal(good.body.success, true);
+
+    // Pressing verify twice must not fall back to "OTP expired or not found".
+    const again = await request(c.handlers['/verify-otp'], { phone, otp: '123456' });
+    assert.equal(again.statusCode, 200);
+    assert.equal(again.body.success, true);
+});
+
+test('portal send-otp throttles resends instead of silently replacing the live code', async () => {
+    const c = fixture();
+    assert.equal((await request(c.handlers['/send-otp'], { phone })).statusCode, 200);
+    const resend = await request(c.handlers['/send-otp'], { phone });
+    assert.equal(resend.statusCode, 429);
+    assert.equal(resend.body.code, 'OTP_RATE_LIMIT');
+
+    // The first code is still valid after the refused resend.
+    const verify = await request(c.handlers['/verify-otp'], { phone, otp: '123456' });
+    assert.equal(verify.statusCode, 200);
+});
+
+test('portal verify with no OTP requested keeps the familiar message', async () => {
+    const c = fixture();
+    const res = await request(c.handlers['/verify-otp'], { phone, otp: '123456' });
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.message, /expired or not found/i);
 });

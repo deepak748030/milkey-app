@@ -1,64 +1,31 @@
 const express = require('express');
 const router = express.Router();
-const cache = require('../lib/cache');
 const { sendNinzaOtp, generate6DigitOtp } = require('../lib/ninzaSms');
+const phoneOtp = require('../lib/phoneOtp');
 const { normalizePhone, findPortalProfiles, publicPortalIdentity, portalDairyChoices, scopePortalIdentity } = require('../lib/portalIdentity');
 const { signPortalToken, signPortalSelectionToken, verifyPortalSelectionToken } = require('../lib/portalToken');
 const portalAuth = require('../middleware/portal-auth');
 
-// OTP state is kept in-process and, when available, mirrored to Upstash Redis.
-// This keeps the flow working on a single Node server and across serverless
-// instances when the existing Redis cache credentials are configured.
-const otpMemory = new Map();
-const otpRate = new Map();
-const OTP_PREFIX = 'portal:otp:';
-const OTP_TTL_SECONDS = 10 * 60;
+// OTP state lives in the database (lib/phoneOtp) so a code sent by one serverless
+// instance can be verified by any other instance, and a correct code is not
+// destroyed by a retry. Delivery is unchanged: NinzaSMS when configured, the test
+// OTP otherwise.
+const OTP_PURPOSE = phoneOtp.PORTAL_PURPOSE;
 const TEST_OTP = process.env.TEST_OTP || '123456';
 const ALLOW_TEST_OTP = process.env.ALLOW_TEST_OTP === 'true';
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+
+const OTP_VERIFY_ERRORS = {
+    NOT_FOUND: 'OTP expired or not found. Please request a new OTP.',
+    ALREADY_USED: 'This OTP has already been used. Please request a new OTP.',
+    EXPIRED: 'OTP has expired. Please request a new OTP.',
+    TOO_MANY_ATTEMPTS: 'Too many invalid attempts. Please request a new OTP.',
+};
 
 router.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();
 });
-
-const otpKey = (phone) => `${OTP_PREFIX}${phone}`;
-
-const setOtp = async (phone, data) => {
-    otpMemory.set(phone, data);
-    await cache.set(otpKey(phone), data, OTP_TTL_SECONDS);
-};
-
-const getOtp = async (phone) => {
-    const cached = await cache.get(otpKey(phone));
-    if (cached) return cached;
-    return otpMemory.get(phone) || null;
-};
-
-const deleteOtp = async (phone) => {
-    otpMemory.delete(phone);
-    await cache.del(otpKey(phone));
-};
-
-// 1 request / 30 seconds and max 5 requests / hour per mobile number.
-const checkRateLimit = (phone) => {
-    const now = Date.now();
-    const entry = otpRate.get(phone) || { last: 0, count: 0, windowStart: now };
-    if (now - entry.windowStart > 60 * 60 * 1000) {
-        entry.count = 0;
-        entry.windowStart = now;
-    }
-    if (now - entry.last < 30 * 1000) {
-        return { ok: false, message: 'Please wait 30 seconds before requesting another OTP.' };
-    }
-    if (entry.count >= 5) {
-        return { ok: false, message: 'Too many OTP requests. Please try again later.' };
-    }
-    entry.last = now;
-    entry.count += 1;
-    otpRate.set(phone, entry);
-    return { ok: true };
-};
 
 const hasAnyModule = (identity) =>
     identity.availableModules.collection || identity.availableModules.selling;
@@ -79,9 +46,12 @@ router.post('/send-otp', async (req, res) => {
             });
         }
 
-        const rate = checkRateLimit(phone);
-        if (!rate.ok) {
-            return res.status(429).json({ success: false, message: rate.message, code: 'OTP_RATE_LIMIT' });
+        const allowed = await phoneOtp.checkSendAllowed(phone, OTP_PURPOSE);
+        if (!allowed.ok) {
+            const message = allowed.code === 'COOLDOWN'
+                ? `Please wait ${allowed.retryAfterSeconds} seconds before requesting another OTP.`
+                : 'Too many OTP requests. Please try again later.';
+            return res.status(429).json({ success: false, message, code: 'OTP_RATE_LIMIT' });
         }
 
         const smsConfigured = !!(process.env.NINZASMS_API_KEY && process.env.NINZASMS_SENDER_ID);
@@ -119,12 +89,7 @@ router.post('/send-otp', async (req, res) => {
             }
         }
 
-        await setOtp(phone, {
-            otp,
-            delivery,
-            expiresAt: Date.now() + OTP_TTL_SECONDS * 1000,
-            attempts: 0,
-        });
+        await phoneOtp.saveCode(phone, otp, delivery, OTP_PURPOSE);
 
         return res.json({
             success: true,
@@ -155,26 +120,14 @@ router.post('/verify-otp', async (req, res) => {
             return res.status(400).json({ success: false, message: 'Please enter a valid 6-digit OTP.' });
         }
 
-        const stored = await getOtp(phone);
-        if (!stored) {
-            return res.status(400).json({ success: false, message: 'OTP expired or not found. Please request a new OTP.' });
+        const result = await phoneOtp.verifyCode(phone, otp, OTP_PURPOSE);
+        if (!result.ok) {
+            const status = result.code === 'TOO_MANY_ATTEMPTS' ? 429 : 400;
+            const message = result.code === 'INVALID'
+                ? 'Invalid OTP. Please try again.'
+                : (OTP_VERIFY_ERRORS[result.code] || 'OTP verification failed. Please request a new OTP.');
+            return res.status(status).json({ success: false, message, code: result.code });
         }
-        if (Date.now() > stored.expiresAt) {
-            await deleteOtp(phone);
-            return res.status(400).json({ success: false, message: 'OTP has expired. Please request a new OTP.' });
-        }
-
-        stored.attempts = Number(stored.attempts || 0) + 1;
-        if (stored.attempts > 5) {
-            await deleteOtp(phone);
-            return res.status(429).json({ success: false, message: 'Too many invalid attempts. Please request a new OTP.' });
-        }
-        if (String(stored.otp) !== otp) {
-            await setOtp(phone, stored);
-            return res.status(400).json({ success: false, message: 'Invalid OTP. Please try again.' });
-        }
-
-        await deleteOtp(phone);
         const identity = await findPortalProfiles(phone);
         if (!hasAnyModule(identity)) {
             return res.status(403).json({
