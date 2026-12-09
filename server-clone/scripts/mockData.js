@@ -413,7 +413,7 @@ async function main(){
   for(const M of check){ console.log(`  ${M.modelName}: ${await M.countDocuments({})}`); }
 
   console.log('\n✅ Mock data done — server-clone ready! Use --status to verify, --clean to reset.');
-  console.log('💡 Test logins (OTP 123456 in dev): 9000000011 (Mock Owner), 9174354715 (Your Phone), 9876543210 (Demo) — ALLOW_TEST_OTP=true pe OTP bypass. Har owner ke liye alag data seeded hai, har page me dikhega.');
+  console.log('💡 Test logins: 9000000011 (Mock Owner), 9174354715 (Your Phone), 9876543210 (Demo) — NinzaSMS keys set na ho to dev OTP 123456; ALLOW_TEST_OTP=true se har number par 123456 bypass. Har owner ke liye alag data seeded hai, har page me dikhega.');
   console.log('   Run: bun run seed | bun run seed:clean | bun run seed:status | bun run seed:20');
   await mongoose.disconnect();
   process.exit(0);
